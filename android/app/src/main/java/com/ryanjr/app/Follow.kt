@@ -22,6 +22,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -217,13 +218,28 @@ fun PeopleListScreen(id: String, kind: String, name: String, back: () -> Unit, o
         loading = false
     }
     LaunchedEffect(id, kind) { load(true) }
-    val shown = if (filter.isBlank()) items else items.filter { it.optString("name").contains(filter.trim(), true) }
+    fun pick(l: List<JSONObject>) = if (filter.isBlank()) l else l.filter { it.optString("name").contains(filter.trim(), true) }
+    val shown = pick(items)
+    // Bulk buttons act on the whole list: read every remaining page first, slowly, then start.
+    fun bulk(k: String) = scope.launch {
+        loading = true
+        var all = items; var nx = next
+        while (nx > 0) {
+            try {
+                val r = Api.get("/api/people/list?id=${Api.enc(id)}&kind=$kind&page=$nx")
+                all = all + r.arr("items").onEach { if (kind != "followers") it.put("following", true) }; nx = r.optInt("next")
+            } catch (e: ApiError) { err = e.message ?: ""; break }
+            delay(600)
+        }
+        items = all; next = nx; loading = false
+        run(k, pick(all))
+    }
     Screen(if (kind == "followers") "Followers" else "Following", back) {
         liveItem(live, scope)
         item {
             SearchField(filter, { filter = it }, {}, "Search")
             Spacer(Modifier.height(8.dp))
-            BulkIcons({ run("follow", shown) }, { run("followunfollow", shown) }, { run("unfollow", shown) })
+            BulkIcons({ bulk("follow") }, { bulk("followunfollow") }, { bulk("unfollow") })
             Spacer(Modifier.height(6.dp))
             ErrorLine(err)
         }

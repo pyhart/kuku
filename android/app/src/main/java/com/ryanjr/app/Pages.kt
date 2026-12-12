@@ -177,7 +177,7 @@ fun LazyListScope.momentItems(posts: List<JSONObject>, loaded: Boolean, openProf
 /** Pick any stored account (the main one too) and make it the signed-in session. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AccountPicker(current: String, close: () -> Unit, done: () -> Unit) {
+fun AccountPicker(current: String, close: () -> Unit, main: Boolean = false, done: () -> Unit) {
     val scope = rememberCoroutineScope()
     val ctx = androidx.compose.ui.platform.LocalContext.current
     var all by remember { mutableStateOf(listOf<JSONObject>()) }
@@ -195,7 +195,7 @@ fun AccountPicker(current: String, close: () -> Unit, done: () -> Unit) {
                     val a = shown[k]; val em = a.optString("email"); val nm = a.optString("nickname").ifBlank { em }
                     Seg(k, shown.size, {
                         if (busy.isBlank() && !em.equals(current, true)) { busy = em; scope.launch {
-                            try { Api.post("/api/session/switch", obj("email" to em, "main" to false)); done() } catch (e: ApiError) { toast(ctx, e.message ?: "Could not switch") }
+                            try { Api.post("/api/session/switch", obj("email" to em, "main" to main)); done() } catch (e: ApiError) { toast(ctx, e.message ?: "Could not switch") }
                             busy = ""
                         } }
                     }) {

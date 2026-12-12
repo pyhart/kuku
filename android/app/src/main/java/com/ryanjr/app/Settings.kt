@@ -51,6 +51,7 @@ private val menu = listOf(
     Triple("grabber", "Grabber", Icons.Rounded.Inventory2),
     Triple("look", "Appearance and behaviour", Icons.Rounded.Palette),
     Triple("storylang", "Story language", Icons.Rounded.Language),
+    Triple("bonus", "Bonus regions", Icons.Rounded.Public),
     Triple("speed", "Performance", Icons.Rounded.Speed),
     Triple("follow", "Follow", Icons.Rounded.PersonAdd),
     Triple("proxies", "Proxies", Icons.Rounded.VpnLock),
@@ -82,6 +83,7 @@ fun SettingsPage(id: String, back: () -> Unit) {
     when (id) {
         "look" -> LookPage(back)
         "storylang" -> StoryLanguagePage(back)
+        "bonus" -> BonusRegionsPage(back)
         "speed" -> SpeedPage(back)
         "grabber" -> GrabberPage(back)
         "follow" -> FollowSettingsPage(back)
@@ -798,6 +800,38 @@ fun GmailPage(back: () -> Unit) {
             item { IconRow(1, 2, Icons.Rounded.AlternateEmail, "Next address", (st?.optString("email") ?: "").substringBefore("@") + "+" + st?.optString("tag") + st?.optInt("next") + "@gmail.com") }
             item { Spacer(Modifier.height(12.dp)) }
             item { IconRow(0, 1, Icons.Rounded.Delete, "Remove Gmail", tint = MaterialTheme.colorScheme.error) { scope.launch { try { st = Api.post("/api/gmail", obj("remove" to true)); mail = ""; pw = "" } catch (_: ApiError) {} } } }
+        }
+    }
+}
+
+/** Each language server has its own daily bonus. Pick which ones are collected once a day. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun BonusRegionsPage(back: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val all = listOf("en" to "English", "id" to "Indonesian", "es" to "Spanish", "pt" to "Portuguese", "fr" to "French", "de" to "German", "th" to "Thai", "vi" to "Vietnamese", "ar" to "Arabic")
+    var picked by remember { mutableStateOf(Api.prefs.getString("bonus_regions", "en").orEmpty().split(",").filter { it.isNotBlank() }.toSet()) }
+    var busy by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf("") }
+    fun save(s: Set<String>) { picked = s; Api.prefs.edit().putString("bonus_regions", s.ifEmpty { setOf("en") }.joinToString(",")).apply() }
+    Screen("Bonus regions", back) {
+        item {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                all.forEach { (k, n) -> FilterChip(k in picked, { save(if (k in picked) picked - k else picked + k) }, { Text(n) }) }
+            }
+            Spacer(Modifier.height(16.dp))
+            Button({
+                busy = true; result = ""
+                scope.launch {
+                    try {
+                        val r = Api.post("/api/daily?regions=${picked.ifEmpty { setOf("en") }.joinToString(",")}")
+                        result = r.arr("regions").joinToString("  ") { "${it.optString("region")}: ${if (it.optBoolean("ok")) "claimed" else it.optString("message").ifBlank { "not accepted" }}" }
+                    } catch (e: ApiError) { toast(ctx, e.message ?: "Failed") }
+                    busy = false
+                }
+            }, Modifier.fillMaxWidth(), enabled = !busy) { Text(if (busy) "Claiming" else "Claim now") }
+            if (result.isNotBlank()) { Spacer(Modifier.height(10.dp)); Text(result, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
     }
 }

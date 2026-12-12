@@ -278,7 +278,7 @@ private fun ChatsHome(
 
     // The plus button: find a group to join, or a person to open.
     if (plus) ModalBottomSheet(onDismissRequest = closePlus, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+        Column(Modifier.imePadding().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                 SegmentedButton(!people, { people = false }, SegmentedButtonDefaults.itemShape(0, 2)) { Text("Groups") }
                 SegmentedButton(people, { people = true }, SegmentedButtonDefaults.itemShape(1, 2)) { Text("People") }

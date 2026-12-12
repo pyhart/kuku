@@ -822,7 +822,10 @@ const server = http.createServer(async (req, res) => {
       }
       accountsLib.demotePrimary();
       saveSession({ token, email: a.email, nickname: nick, uid, device: a.device });
-      if (b.main && a.password) { try { await mainLib.login(a.email, a.password); } catch {} }
+      if (b.main) {
+        if (!a.password) return json(res, 401, { ok: false, message: 'This account has no saved password' });
+        try { await mainLib.login(a.email, a.password, a.device); } catch (e) { return json(res, 401, { ok: false, message: e.message || 'Sign in failed' }); }
+      }
       return json(res, 200, { ok: true, email: a.email, nickname: nick, uid });
     }
 
@@ -951,10 +954,22 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/daily' && (req.method === 'GET' || req.method === 'POST')) {
       const s = loadSession(); if (!s?.token) return json(res, 401, { error: 'Not signed in' });
       const take = req.method === 'POST';
-      const r = await mt.call(take ? '/api/activityDailyCoupon/takeCoupons' : '/api/activityDailyCoupon/index', { _token: s.token }, take ? '' : null, undefined, s.device).catch(() => ({ data: {} }));
-      const d = r.data || {}; const list = Array.isArray(d.data) ? d.data : [];
-      const left = list.filter((t) => t && t.is_received === false).length;
-      return json(res, 200, { ok: d.status === 'success', total: list.length, left, claimed: take ? d.status === 'success' : left === 0 && list.length > 0, message: String(d.message || '') });
+      // Every language server has its own daily bonus, so each chosen region is read or claimed on its own.
+      const REGION = { en: ['en_US', 'en', '0'], id: ['id_ID', 'id', '7'], es: ['es_MX', 'es', '-6'], pt: ['pt_BR', 'pt', '-3'], fr: ['fr_FR', 'fr', '1'], de: ['de_DE', 'de', '1'], th: ['th_TH', 'th', '7'], vi: ['vi_VN', 'vi', '7'], ar: ['ar_SA', 'ar', '3'] };
+      const want = String(url.searchParams.get('regions') || 'en').split(',').map((x) => x.trim()).filter((x) => REGION[x]);
+      const regions = want.length ? want.slice(0, 9) : ['en'];
+      const out = [];
+      for (const k of regions) {
+        const [loc, lang, tz] = REGION[k];
+        const dev = { ...(s.device || {}), _locale: loc, _language: lang, _tz: tz };
+        const r = await mt.call(take ? '/api/activityDailyCoupon/takeCoupons' : '/api/activityDailyCoupon/index', { _token: s.token }, take ? '' : null, undefined, dev).catch(() => ({ data: {} }));
+        const d = r.data || {}; const list = Array.isArray(d.data) ? d.data : [];
+        const left = list.filter((t) => t && t.is_received === false).length;
+        out.push({ region: k, ok: d.status === 'success', total: list.length, left, claimed: take ? d.status === 'success' : left === 0 && list.length > 0, message: String(d.message || '') });
+        if (k !== regions[regions.length - 1]) await new Promise((r2) => setTimeout(r2, 3000));
+      }
+      const first = out[0];
+      return json(res, 200, { ok: out.some((x) => x.ok), total: first.total, left: out.reduce((n, x) => n + x.left, 0), claimed: out.every((x) => x.claimed), message: first.message, regions: out });
     }
 
     if (req.method === 'GET' && url.pathname === '/api/history') {

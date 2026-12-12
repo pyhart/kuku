@@ -33,10 +33,10 @@ async function syncFromCloud() {
 const emailOf = () => { const c = cur(); return c && c.email ? String(c.email).toLowerCase() : ''; };
 const isMain = (email) => Boolean(emailOf()) && String(email || '').trim().toLowerCase() === emailOf();
 
-async function login(email, password) {
+async function login(email, password, useDevice) {
   email = String(email || '').trim();
   if (!email || !password) throw new Error('Email and password are required.');
-  const device = main && main.device && main.email === email ? main.device : mt.englishDevice();
+  const device = useDevice || (main && main.device && main.email === email ? main.device : mt.englishDevice());
   const r = await mt.login(email, password, undefined, device);
   if (!r.ok) throw new Error(r.message || 'Mobi did not accept this email and password.');
   main = { email, password, token: r.token, uid: r.uid, device: r.device || device, at: Date.now() };

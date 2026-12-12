@@ -319,7 +319,7 @@ fun MeScreen(back: (() -> Unit)?, openList: (String) -> Unit = {}, go: (String) 
             confirmButton = { TextButton({ scope.launch { try { Api.post("/api/main/login", obj("email" to e, "password" to p)); loginDlg = false; load() } catch (x: ApiError) { err = x.message ?: "" } } }) { Text("Log in") } })
     }
     if (sessDlg) SessionDialog({ sessDlg = false; load() })
-    if (switchOpen) AccountPicker(Me.email, { switchOpen = false }) { switchOpen = false; scope.launch { Me.refresh(); load() } }
+    if (switchOpen) AccountPicker(Me.email, { switchOpen = false }, main = true) { switchOpen = false; scope.launch { Me.refresh(); load() } }
     if (nameDlg) {
         var v by remember { mutableStateOf(main?.optString("nickname") ?: "") }
         AlertDialog(onDismissRequest = { nameDlg = false }, title = { Text("Name") }, text = { OutlinedTextField(v, { v = it.take(30) }, singleLine = true) },

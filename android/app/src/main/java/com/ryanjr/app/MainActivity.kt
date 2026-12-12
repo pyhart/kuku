@@ -68,7 +68,7 @@ fun Root() {
         // Claim the daily coupons once a day on its own.
         if (Me.signedIn) {
             val day = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
-            if (Api.prefs.getString("daily_day", "") != day) { try { Api.post("/api/daily"); Api.prefs.edit().putString("daily_day", day).apply() } catch (_: ApiError) {} }
+            if (Api.prefs.getString("daily_day", "") != day) { try { Api.post("/api/daily?regions=${Api.prefs.getString("bonus_regions", "en")}"); Api.prefs.edit().putString("daily_day", day).apply() } catch (_: ApiError) {} }
         }
     }
     UpdatePrompt()
