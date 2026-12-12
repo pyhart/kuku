@@ -264,6 +264,12 @@ async function likeComment({ id, postId, commentId, on, reply }) {
   if (r.status !== 'success') throw new Error(r.message || 'Not accepted.');
   return { ok: true };
 }
+// Messages from Mobi itself (announcements, rewards) for the main account.
+async function notices() {
+  const d = await withToken((tk, dev) => mt.call('/api/SystemMessages/index', { _token: tk }, null, undefined, dev).then((x) => x.data));
+  if (d.status && d.status !== 'success') throw new Error(d.message || 'Could not read the notices.');
+  return { items: (Array.isArray(d.data) ? d.data : []).map((n) => ({ id: String(n.id), title: String(n.title || ''), text: String(n.content || ''), url: String(n.click_url || '') })) };
+}
 async function likePost(id, on) {
   const r = await withToken((tk, dev) => mt.call(on ? '/api/post/like' : '/api/post/unLike', { _token: tk }, form({ post_id: String(id) }), undefined, dev).then((x) => x.data));
   if (r.status !== 'success') throw new Error(r.message || 'Not accepted.');
