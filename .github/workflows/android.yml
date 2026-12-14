@@ -53,3 +53,9 @@ jobs:
         run: |
           gh release delete android-latest --yes --cleanup-tag || true
           gh release create android-latest KUKU.apk --title "KUKU (latest Android build)" --notes "Build ${{ github.run_number }}" --prerelease
+      - name: Keep a tagged release for this build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp KUKU.apk "KUKU-b${{ github.run_number }}.apk"
+          gh release create "android-b${{ github.run_number }}" "KUKU-b${{ github.run_number }}.apk" --title "KUKU build ${{ github.run_number }}" --notes "Build ${{ github.run_number }}, commit ${GITHUB_SHA::7}" --target "$GITHUB_SHA"
