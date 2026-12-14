@@ -60,6 +60,9 @@ fun AccountsScreen(create: () -> Unit) {
     val d = data
     val b = bulk
     NotifyOnFinish(b?.optBoolean("running") == true, "Account creation finished")
+    var aq by remember { mutableStateOf("") }
+    val sortMode = rememberSortMode()
+    var stf by remember { mutableStateOf("all") }
     Screen("Accounts", profile = false, actions = {
         IconButton({ importDlg = true }) { Icon(Icons.Rounded.Add, "Add") }
         IconButton(create) { Icon(Icons.Rounded.PersonAdd, "Create") }
@@ -83,10 +86,19 @@ fun AccountsScreen(create: () -> Unit) {
             }
             Spacer(Modifier.height(12.dp))
         }
-        val list = d?.arr("accounts") ?: emptyList()
+        val every = d?.arr("accounts") ?: emptyList()
+        val list = sortAccts(every.filter { matchesAcct(it, aq) && (stf == "all" || it.optString("status") == stf) }, sortMode.value)
+        item {
+            AcctFilter(aq, { aq = it }, sortMode, list.size, every.size)
+            Spacer(Modifier.height(6.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("all" to "All", "ok" to "Active", "failed" to "Failed", "pending" to "Pending").forEach { (k, l) -> FilterChip(stf == k, { stf = k }, { Text(l) }) }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
         items(list.size) { i ->
             val a = list[i]
-            Seg(i, list.size, onClick = { edit = a }) {
+            Seg(i, list.size, onClick = { AcctRecent.touch(a.optString("email")); edit = a }) {
                 Avatar(null, a.optString("nickname").ifBlank { a.optString("email") }, 40.dp)
                 Spacer(Modifier.width(12.dp))
                 TitleSub(a.optString("nickname").ifBlank { a.optString("email") }, if (a.optString("status") == "ok") a.optString("email") else a.optString("label").ifBlank { a.optString("status") })

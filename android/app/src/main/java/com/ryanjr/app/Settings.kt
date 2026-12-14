@@ -5,6 +5,8 @@ import androidx.activity.compose.BackHandler
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
@@ -541,10 +543,11 @@ fun FollowSettingsPage(back: () -> Unit) {
     var accounts by remember { mutableStateOf(listOf<JSONObject>()) }
     LaunchedEffect(Unit) { try { accounts = Api.get("/api/accounts").arr("accounts").filter { it.optString("status") == "ok" } } catch (_: ApiError) {} }
     var q by remember { mutableStateOf("") }
-    val shown = accounts.filter { q.isBlank() || it.optString("email").contains(q.trim(), true) || it.optString("nickname").contains(q.trim(), true) || it.optString("uid").contains(q.trim(), true) }
+    val sortMode = rememberSortMode()
+    val shown = sortAccts(accounts.filter { matchesAcct(it, q) }, sortMode.value)
     val n = shown.size + (if (q.isBlank()) 1 else 0)
     Screen("Follow", back) {
-        item { OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth(), singleLine = true, leadingIcon = { Icon(Icons.Rounded.Search, null) }, placeholder = { Text("Search") }) }
+        item { AcctFilter(q, { q = it }, sortMode, shown.size, accounts.size) }
         item { SectionTitle("Who follows") }
         if (q.isBlank()) item {
             Seg(0, n, { Prefs.followWorker = ""; Prefs.save(scope) }) {
@@ -554,7 +557,7 @@ fun FollowSettingsPage(back: () -> Unit) {
         }
         items(shown.size) { k ->
             val a = shown[k]; val em = a.optString("email").lowercase()
-            Seg(k + (if (q.isBlank()) 1 else 0), n, { Prefs.followWorker = em; Prefs.save(scope) }) {
+            Seg(k + (if (q.isBlank()) 1 else 0), n, { Prefs.followWorker = em; AcctRecent.touch(em); Prefs.save(scope) }) {
                 Avatar(null, a.optString("nickname").ifBlank { em }, 36.dp); Spacer(Modifier.width(12.dp))
                 TitleSub(a.optString("nickname").ifBlank { em }, em)
                 RadioButton(Prefs.followWorker == em, { Prefs.followWorker = em; Prefs.save(scope) })
@@ -582,6 +585,7 @@ fun GrabberPage(back: () -> Unit) {
     var safeOpen by remember { mutableStateOf(false) }
     var onlyOpen by remember { mutableStateOf(false) }
     var langOpen by remember { mutableStateOf(false) }
+    var lookOpen by remember { mutableStateOf(false) }
     fun saveLang(l: Int) = scope.launch { busy = true; try { g = Api.post("/api/grabber", obj("lang" to l)) } catch (_: ApiError) {}; busy = false }
     var onlyQ by remember { mutableStateOf("") }
     fun saveScope(sc: String, only: List<String>) = scope.launch {
@@ -605,8 +609,37 @@ fun GrabberPage(back: () -> Unit) {
     val chosen = d?.strs("accounts") ?: emptyList()
     val noW = d?.strs("noWorker") ?: emptyList()
     val st = d?.optJSONObject("stats")
-    val choices = (d?.arr("choices") ?: emptyList()).filter {
-        q.isBlank() || it.optString("email").contains(q.trim(), true) || it.optString("nickname").contains(q.trim(), true)
+    val allChoices = d?.arr("choices") ?: emptyList()
+    val sortMode = rememberSortMode()
+    val choices = sortAccts(allChoices.filter { matchesAcct(it, q) }, sortMode.value)
+    if (lookOpen) {
+        var lq by remember { mutableStateOf("") }
+        val cur = d?.optString("lookout").orEmpty()
+        val rows = sortAccts(allChoices.filter { matchesAcct(it, lq) }, sortMode.value)
+        AlertDialog(
+            onDismissRequest = { lookOpen = false },
+            confirmButton = { TextButton({ lookOpen = false }) { Text("Done") } },
+            title = { Text("Lookout account") },
+            text = {
+                Column {
+                    AcctFilter(lq, { lq = it }, sortMode, rows.size, allChoices.size)
+                    Spacer(Modifier.height(8.dp))
+                    androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 340.dp)) {
+                        if (lq.isBlank()) item {
+                            Row(Modifier.fillMaxWidth().clickable { scope.launch { busy = true; try { g = Api.post("/api/grabber", obj("lookout" to "")) } catch (_: ApiError) {}; busy = false; lookOpen = false } }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                RadioButton(cur.isBlank(), null); Spacer(Modifier.width(10.dp)); Text("Automatic (first grabbing account)")
+                            }
+                        }
+                        items(rows.size) { k ->
+                            val em = rows[k].optString("email").lowercase(); val nm = rows[k].optString("nickname").ifBlank { em }
+                            Row(Modifier.fillMaxWidth().clickable { AcctRecent.touch(em); scope.launch { busy = true; try { g = Api.post("/api/grabber", obj("lookout" to em)) } catch (_: ApiError) {}; busy = false; lookOpen = false } }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                RadioButton(cur == em, null); Spacer(Modifier.width(10.dp)); Text(nm, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+            }
+        )
     }
     if (onlyOpen) {
         val only = d?.strs("only") ?: emptyList()
@@ -763,9 +796,15 @@ fun GrabberPage(back: () -> Unit) {
                 OutlinedButton({ langOpen = true }, Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 8.dp)) { Text(if ((d?.optInt("lang") ?: 0) > 0) "Server ${d?.optInt("lang")}" else "Any server", maxLines = 1) }
                 if (sc == "only") OutlinedButton({ onlyOpen = true }, Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Chosen · ${only.size}", maxLines = 1) }
             }
+            if (sc == "only") {
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton({ lookOpen = true }, Modifier.fillMaxWidth()) { Text("Lookout · " + (d?.optString("lookout").orEmpty().ifBlank { "automatic" }), maxLines = 1) }
+                val ln = d?.optString("lookoutNote").orEmpty()
+                if (ln.isNotBlank()) Text(ln, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
         item { SectionTitle(if (enabled) (if (d?.optBoolean("running") == true) "Accounts · running" else "Accounts · starting") else "Accounts") }
-        item { OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth(), singleLine = true, leadingIcon = { Icon(Icons.Rounded.Search, null) }, placeholder = { Text("Search") }) }
+        item { AcctFilter(q, { q = it }, sortMode, choices.size, allChoices.size) }
         items(choices.size) { k ->
             val a = choices[k]; val em = a.optString("email").lowercase()
             val nm = a.optString("nickname").ifBlank { em }
@@ -776,6 +815,7 @@ fun GrabberPage(back: () -> Unit) {
                     Text("Grab", style = MaterialTheme.typography.labelSmall)
                     Switch(chosen.contains(em), { on ->
                         val next = if (on) chosen + em else chosen - em
+                        if (on) AcctRecent.touch(em)
                         save(enabled && next.isNotEmpty(), old, next, noW)
                     })
                 }

@@ -9,7 +9,7 @@ const FILE = path.join(__dirname, '.grabber.json');
 const enc = encodeURIComponent;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-let cfg = { enabled: false, accounts: [], noWorker: [], old: false, oldOnly: false, mode: 'first', exclude: [], scope: 'all', only: [], lang: 0, head: 0,
+let cfg = { enabled: false, accounts: [], noWorker: [], old: false, oldOnly: false, mode: 'first', exclude: [], scope: 'all', only: [], lookout: '', lang: 0, head: 0,
   // Safe mode (off by default, so the fast behaviour is unchanged): human-like pauses, daily limits, rests, and slower background polling.
   safe: { on: false, delayMin: 1, delayMax: 4, maxBoxes: 40, maxPoints: 400, restEvery: 10, restMin: 10, skip: 10 }, used: { day: '', boxes: 0, points: 0, restUntil: 0 } };
 try { Object.assign(cfg, JSON.parse(fs.readFileSync(FILE, 'utf8'))); } catch {}
@@ -193,7 +193,8 @@ const needFeed = () => cfg.exclude.length > 0 || cfg.scope === 'joined' || cfg.s
 async function feedLoop(gen) {
   while (gen === run) {
     if (!needFeed()) { feed.ready = false; feed.cursors.clear(); await sleep(1500); continue; }
-    const list = accts.slice(0, 4);
+    const lk = cfg.lookout ? (getAccounts([cfg.lookout])[0] || null) : null;
+    const list = (lk ? [lk, ...accts.filter((x) => x.email !== lk.email)] : accts).slice(0, 4);
     await Promise.all(list.map(async (a) => {
       let more = true, guard = 0;
       while (more && guard++ < 80 && gen === run) {
@@ -255,10 +256,30 @@ async function oldLoop(gen) {
 }
 
 let timer = null;
+
+// Chosen groups the grabbing accounts have not joined cannot be told apart in the feed, so one lookout account joins them and watches.
+let lookoutNote = ''; let lookoutBusy = false;
+async function ensureLookout() {
+  if (cfg.scope !== 'only' || !cfg.only.length || lookoutBusy) return;
+  const who = cfg.lookout || (cfg.accounts[0] || '');
+  const a = who && getAccounts([who])[0]; if (!a) { lookoutNote = 'No lookout account is signed in'; return; }
+  lookoutBusy = true;
+  try {
+    const gp = require('./groups'); const l = await gp.list(a.email);
+    const have = new Set((l.joined || []).map((x) => x.id)); const need = cfg.only.filter((id) => !have.has(id));
+    if (!need.length) { lookoutNote = ''; return; }
+    lookoutNote = `Joining ${need.length} chosen group${need.length > 1 ? 's' : ''} with the lookout`;
+    await gp.startJoin({ ids: need, emails: [a.email] });
+    pushLog({ info: `lookout ${a.email} is joining ${need.length} chosen group(s)` });
+    setTimeout(() => { lookoutNote = ''; }, 120000);
+  } catch (e) { lookoutNote = 'Lookout could not join: ' + String(e.message || e).slice(0, 80); }
+  finally { lookoutBusy = false; }
+}
 function start() {
   stop(true);
   accts = getAccounts(cfg.accounts);
   if (!accts.length) { pushLog({ info: 'no account is selected or logged in' }); return false; }
+  ensureLookout();
   const gen = ++run; stats.beat = Date.now();
   const guard = (fn) => fn(gen).catch((e) => { pushLog({ info: 'restarting after: ' + e.message }); if (gen === run && cfg.enabled) setTimeout(() => guard(fn), 2000); });
   guard(headLoop); guard(watchLoop); guard(oldLoop); guard(feedLoop);
@@ -277,6 +298,7 @@ function setConfig(b) {
   if (['last', 'first', 'middle', 'random'].includes(b.mode)) cfg.mode = b.mode;
   if (['all', 'joined', 'only'].includes(b.scope)) cfg.scope = b.scope;
   if (b.lang !== undefined) { const l = Math.floor(Number(b.lang)); cfg.lang = Number.isFinite(l) && l > 0 && l < 1000 ? l : 0; }
+  if (b.lookout !== undefined) cfg.lookout = String(b.lookout || '').trim().toLowerCase();
   if (Array.isArray(b.only)) cfg.only = [...new Set(b.only.map((e) => String(e).trim()).filter(Boolean))];
   if (b.safe && typeof b.safe === 'object') {
     const n = (v, lo, hi, d) => { const x = Number(v); return Number.isFinite(x) ? Math.max(lo, Math.min(hi, x)) : d; };
@@ -286,11 +308,12 @@ function setConfig(b) {
   }
   if (b.enabled !== undefined) cfg.enabled = Boolean(b.enabled);
   save();
+  ensureLookout();
   if (cfg.enabled) { if (!start()) cfg.enabled = false; save(); } else stop();
   return status();
 }
 const isNoWorker = (email) => cfg.noWorker.includes(String(email || '').trim().toLowerCase());
-const status = () => ({ enabled: cfg.enabled, accounts: cfg.accounts, noWorker: cfg.noWorker, old: cfg.old, oldOnly: cfg.oldOnly, mode: cfg.mode, scope: cfg.scope, only: cfg.only, lang: cfg.lang || 0, safe: { ...cfg.safe, used: { ...usedToday() } }, exclude: cfg.exclude, feed: { ready: feed.ready, boxes: feed.boxes }, running: cfg.enabled && Date.now() - stats.beat < 20000, stats: { ...stats, beat: undefined }, log: log.slice(0, 200) });
+const status = () => ({ lookout: cfg.lookout, lookoutNote, enabled: cfg.enabled, accounts: cfg.accounts, noWorker: cfg.noWorker, old: cfg.old, oldOnly: cfg.oldOnly, mode: cfg.mode, scope: cfg.scope, only: cfg.only, lang: cfg.lang || 0, safe: { ...cfg.safe, used: { ...usedToday() } }, exclude: cfg.exclude, feed: { ready: feed.ready, boxes: feed.boxes }, running: cfg.enabled && Date.now() - stats.beat < 20000, stats: { ...stats, beat: undefined }, log: log.slice(0, 200) });
 // After a restart the accounts may not be signed in yet: keep the switch on and try again until they are.
 const boot = () => { if (!cfg.enabled) return; const again = () => { if (cfg.enabled && !start()) setTimeout(again, 15000); }; setTimeout(again, 6000); };
 

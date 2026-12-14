@@ -183,19 +183,20 @@ fun AccountPicker(current: String, close: () -> Unit, main: Boolean = false, don
     var all by remember { mutableStateOf(listOf<JSONObject>()) }
     var q by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf("") }
+    val sortMode = rememberSortMode()
     LaunchedEffect(Unit) { try { all = Api.get("/api/grabber").arr("choices") } catch (_: ApiError) {} }
-    val shown = all.filter { q.isBlank() || it.optString("email").contains(q.trim(), true) || it.optString("nickname").contains(q.trim(), true) || it.optString("uid").contains(q.trim(), true) }
+    val shown = sortAccts(all.filter { matchesAcct(it, q) }, sortMode.value)
     ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxHeight(0.92f).imePadding().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
             Text("Switch account", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 4.dp, bottom = 8.dp))
-            OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(28.dp), leadingIcon = { Icon(Icons.Rounded.Search, null) }, placeholder = { Text("Search") })
+            AcctFilter(q, { q = it }, sortMode, shown.size, all.size)
             Spacer(Modifier.height(8.dp))
             LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 items(shown.size) { k ->
                     val a = shown[k]; val em = a.optString("email"); val nm = a.optString("nickname").ifBlank { em }
                     Seg(k, shown.size, {
                         if (busy.isBlank() && !em.equals(current, true)) { busy = em; scope.launch {
-                            try { Api.post("/api/session/switch", obj("email" to em, "main" to main)); done() } catch (e: ApiError) { toast(ctx, e.message ?: "Could not switch") }
+                            try { Api.post("/api/session/switch", obj("email" to em, "main" to main)); AcctRecent.touch(em); done() } catch (e: ApiError) { toast(ctx, e.message ?: "Could not switch") }
                             busy = ""
                         } }
                     }) {

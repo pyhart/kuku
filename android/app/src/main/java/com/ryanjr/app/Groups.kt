@@ -173,17 +173,18 @@ fun GroupsPage(openProfile: (String, String) -> Unit, back: (() -> Unit)? = null
     if (accountSheet) ModalBottomSheet(onDismissRequest = { accountSheet = false; accQ = "" }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxHeight(0.92f).imePadding().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
             Text("Account", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 4.dp, bottom = 8.dp))
-            OutlinedTextField(accQ, { accQ = it }, Modifier.fillMaxWidth(), singleLine = true, leadingIcon = { Icon(Icons.Rounded.Search, null) }, placeholder = { Text("Search") })
-            Spacer(Modifier.height(8.dp))
+            val sortMode = rememberSortMode()
             val current = email.ifBlank { choices.firstOrNull()?.optString("email") ?: "" }
-            val shown = choices.filter { accQ.isBlank() || it.optString("email").contains(accQ.trim(), true) || it.optString("nickname").contains(accQ.trim(), true) || it.optString("uid").contains(accQ.trim(), true) }
+            val shown = sortAccts(choices.filter { matchesAcct(it, accQ) }, sortMode.value)
+            AcctFilter(accQ, { accQ = it }, sortMode, shown.size, choices.size)
+            Spacer(Modifier.height(8.dp))
             LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 items(shown.size) { i ->
                     val a = shown[i]; val em = a.optString("email"); val nm = a.optString("nickname").ifBlank { em }
-                    Seg(i, shown.size, { setEmail(em); accountSheet = false; accQ = "" }) {
+                    Seg(i, shown.size, { setEmail(em); AcctRecent.touch(em); accountSheet = false; accQ = "" }) {
                         Avatar(a.optString("image"), nm, 40.dp); Spacer(Modifier.width(12.dp))
                         TitleSub(nm + if (a.optBoolean("main")) " (main)" else "", em)
-                        RadioButton(em.equals(current, true), { setEmail(em); accountSheet = false; accQ = "" })
+                        RadioButton(em.equals(current, true), { setEmail(em); AcctRecent.touch(em); accountSheet = false; accQ = "" })
                     }
                 }
             }
