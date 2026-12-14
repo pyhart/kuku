@@ -104,7 +104,7 @@ fun PostDetailScreen(back: () -> Unit, openProfile: (String, String) -> Unit) {
                 val t = p.optString("text")
                 if (t.isNotBlank()) { Spacer(Modifier.height(10.dp)); Tagged(t) }
                 val imgs = p.optJSONArray("images")
-                if (imgs != null) for (k in 0 until imgs.length()) { Spacer(Modifier.height(8.dp)); AsyncImage(imgs.optString(k), null, Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)), contentScale = ContentScale.FillWidth) }
+                if (imgs != null) for (k in 0 until imgs.length()) { Spacer(Modifier.height(8.dp)); AsyncImage(imgs.optString(k), null, Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable { Viewer.open((0 until imgs.length()).map { imgs.optString(it) }, k) }, contentScale = ContentScale.FillWidth) }
                 Spacer(Modifier.height(10.dp))
                 Row(Modifier.clip(RoundedCornerShape(12.dp)).clickable {
                     val on = !liked; liked = on; likes += if (on) 1 else -1

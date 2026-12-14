@@ -34,17 +34,20 @@ const stats = { grabbed: 0, points: 0, missed: 0, oldMissed: 0, since: 0, errors
 // The counters survive a restart; Reset (in the app) starts them from zero again.
 const STATS_FILE = path.join(__dirname, '.grabber-stats.json');
 try { const o = JSON.parse(fs.readFileSync(STATS_FILE, 'utf8')); for (const k of ['grabbed', 'points', 'missed', 'oldMissed', 'errors', 'skipped', 'lastGrab', 'lastMs']) if (o[k] !== undefined) stats[k] = o[k]; if (o.byLang) stats.byLang = o.byLang; stats.since = o.since || Date.now(); } catch { stats.since = Date.now(); }
-let lastSaved = '';
-setInterval(() => { try { const j = JSON.stringify({ grabbed: stats.grabbed, points: stats.points, missed: stats.missed, oldMissed: stats.oldMissed, errors: stats.errors, skipped: stats.skipped, lastGrab: stats.lastGrab, lastMs: stats.lastMs, byLang: stats.byLang, since: stats.since }); if (j !== lastSaved) { fs.writeFileSync(STATS_FILE, j); lastSaved = j; } } catch {} }, 10000).unref();
+let lastSaved = ''; let lastLog = '';
+setInterval(() => { try { const lj = JSON.stringify(log); if (lj !== lastLog) { fs.writeFileSync(LOG_FILE, lj); lastLog = lj; } } catch {} try { const j = JSON.stringify({ grabbed: stats.grabbed, points: stats.points, missed: stats.missed, oldMissed: stats.oldMissed, errors: stats.errors, skipped: stats.skipped, lastGrab: stats.lastGrab, lastMs: stats.lastMs, byLang: stats.byLang, since: stats.since }); if (j !== lastSaved) { fs.writeFileSync(STATS_FILE, j); lastSaved = j; } } catch {} }, 10000).unref();
 function resetStats() { for (const k of ['grabbed', 'points', 'missed', 'oldMissed', 'errors', 'skipped']) stats[k] = 0; stats.byLang = {}; stats.lastGrab = null; stats.lastMs = null; stats.since = Date.now(); log.length = 0; return true; }
+const LOG_FILE = path.join(__dirname, '.grabber-log.json');
 const log = [];
-const pushLog = (e) => { log.unshift({ at: Date.now(), ...e }); if (log.length > 80) log.length = 80; };
+try { const o = JSON.parse(fs.readFileSync(LOG_FILE, 'utf8')); if (Array.isArray(o)) log.push(...o.slice(0, 300)); } catch {}
+const pushLog = (e) => { log.unshift({ at: Date.now(), ...e }); if (log.length > 300) log.length = 300; };
 
 let run = 0;                           // generation: a new start makes older loops stop
 const langOf = new Map();              // treasure_box_id -> language code of the server it was dropped on (the feed tells us)
 const bump = (lang, field, n) => { const k = String(lang || 0); const o = stats.byLang[k] || (stats.byLang[k] = { boxes: 0, points: 0, missed: 0 }); o[field] += n; };
 const handled = new Set();             // boxes we are finished with
 const active = new Map();              // id -> { total, opened, next, born }
+const failSeen = new Map();
 let accts = [];
 
 const authBad = (r) => r && r.status === 'error' && /login|token|auth/i.test(String(r.message || ''));
@@ -101,6 +104,9 @@ async function claim(id, why, seenAt) {
     const msg = String(r.message || '');
     if (/already|opened|received|taken|empty|no rewards|none left/i.test(msg)) { if (!/already (open|receiv)/i.test(msg) && !lost) { lost = true; if (why === 'old box') stats.oldMissed++; else { stats.missed++; bump(lang, 'missed', 1); } pushLog({ id, ok: false, why, missed: true, ms, lang, msg: msg.slice(0, 60) }); } continue; }
     stats.errors++; pushLog({ id, ok: false, why, account: a.email, msg: msg.slice(0, 60) });
+    // Keep every distinct failure reason (per account) in the permanent log on this computer, so a ban or restriction can be explained later.
+    const fk = a.email + '|' + msg.slice(0, 40);
+    if (!failSeen.has(fk) || Date.now() - failSeen.get(fk) > 600000) { failSeen.set(fk, Date.now()); try { require('./logs').add('grabber', /ban|restrict|forbid|suspend|block|permission|disabled/i.test(msg) ? 'Account may be restricted: ' + msg.slice(0, 100) : 'Open failed: ' + msg.slice(0, 100), { email: a.email, box: String(id), why }); } catch {} }
   }
   return false;
 }
@@ -156,6 +162,8 @@ async function watchLoop(gen) {
         if (d.missing) { b.next = Date.now() + (d.rate ? 2000 : 5000); return; }
         const first = b.total === 0; b.total = d.total; b.opened = d.opened;
         if (needFeed() && !b.ok) b.ok = allowed(id, b.born);   // look the group up while we wait, so the claim itself is not delayed
+        // A box whose size is not known yet must never count as 'nothing left': wait for the real numbers.
+        if (!(d.total > 0)) { b.next = Date.now() + 250; return; }
         const left = d.total - d.opened;
         if (d.total > 0 && left <= 0) { if (first) stats.full++; handled.add(id); active.delete(id); return; }
         // Which slot to take: last (1 left), first (as soon as it is seen), middle (half left), or a random one picked per box.
@@ -168,7 +176,7 @@ async function watchLoop(gen) {
           await claim(id, cfg.mode === 'last' ? 'last slot' : cfg.mode + ' slot', seen); handled.add(id); active.delete(id); return;
         }
         const gap = left - b.want;
-        b.next = Date.now() + (gap <= 1 ? 120 : gap <= 3 ? 600 : 2500);
+        b.next = Date.now() + (gap <= 1 ? 60 : gap <= 3 ? 250 : gap <= 6 ? 900 : 2500);
       } catch { stats.errors++; b.next = Date.now() + 1500; }
     }));
     await sleep(60);
@@ -282,7 +290,7 @@ function setConfig(b) {
   return status();
 }
 const isNoWorker = (email) => cfg.noWorker.includes(String(email || '').trim().toLowerCase());
-const status = () => ({ enabled: cfg.enabled, accounts: cfg.accounts, noWorker: cfg.noWorker, old: cfg.old, oldOnly: cfg.oldOnly, mode: cfg.mode, scope: cfg.scope, only: cfg.only, lang: cfg.lang || 0, safe: { ...cfg.safe, used: { ...usedToday() } }, exclude: cfg.exclude, feed: { ready: feed.ready, boxes: feed.boxes }, running: cfg.enabled && Date.now() - stats.beat < 20000, stats: { ...stats, beat: undefined }, log: log.slice(0, 40) });
+const status = () => ({ enabled: cfg.enabled, accounts: cfg.accounts, noWorker: cfg.noWorker, old: cfg.old, oldOnly: cfg.oldOnly, mode: cfg.mode, scope: cfg.scope, only: cfg.only, lang: cfg.lang || 0, safe: { ...cfg.safe, used: { ...usedToday() } }, exclude: cfg.exclude, feed: { ready: feed.ready, boxes: feed.boxes }, running: cfg.enabled && Date.now() - stats.beat < 20000, stats: { ...stats, beat: undefined }, log: log.slice(0, 200) });
 // After a restart the accounts may not be signed in yet: keep the switch on and try again until they are.
 const boot = () => { if (!cfg.enabled) return; const again = () => { if (cfg.enabled && !start()) setTimeout(again, 15000); }; setTimeout(again, 6000); };
 

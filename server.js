@@ -768,7 +768,7 @@ const server = http.createServer(async (req, res) => {
       const st = require('./grabber').status(); const gp2 = require('./groups');
       const who = (st.accounts || []).slice(0, 4); const seen = new Map();
       for (const em of (who.length ? who : [''])) {
-        try { const r = await gp2.list(em); (r.joined || []).forEach((x) => { if (!seen.has(x.id)) seen.set(x.id, { id: x.id, name: x.name, image: x.image || '' }); }); } catch {}
+        try { const r = await gp2.list(em); (r.joined || []).forEach((x) => { if (!seen.has(x.id)) seen.set(x.id, { id: x.id, name: x.name, image: x.image || '', joined: true }); }); (r.rank || []).forEach((x) => { if (!seen.has(x.id)) seen.set(x.id, { id: x.id, name: x.name, image: x.image || '', joined: false }); }); } catch {}
       }
       return json(res, 200, { accounts: who, items: [...seen.values()] });
     }
@@ -1320,12 +1320,13 @@ const server = http.createServer(async (req, res) => {
           let accts;
           if (chosen) {
             accts = accountsLib.usable().filter((a) => String(a.email || '').toLowerCase() === chosen);
+            if (!accts.length) { const one = accountsLib.byEmail(chosen); if (one) accts = [one]; }
             if (!accts.length) return json(res, 400, { error: 'The account chosen in Settings > Follow is not logged in. Pick another or choose all workers.' });
           } else {
             accts = workersOnly();
             if (!accts.length) return json(res, 400, { error: 'No logged-in worker accounts. Add accounts first.' });
           }
-          const opts = { kind, accounts: accts, proxy: activeProxyPayload() };
+          const opts = { kind, accounts: accts, proxy: activeProxyPayload(), relogin: (a) => accountsLib.relogin(a) };
           if (kind === 'comment') {
             const texts = (Array.isArray(b.texts) ? b.texts : []).map((x) => String(x).trim()).filter(Boolean);
             const list = texts.length ? texts : presets;

@@ -66,7 +66,7 @@ fun PostCard(p: JSONObject, openProfile: (String, String) -> Unit) {
         if (imgs != null && imgs.length() > 0) {
             Spacer(Modifier.height(10.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                for (k in 0 until minOf(3, imgs.length())) AsyncImage(imgs.optString(k), null, Modifier.weight(1f).aspectRatio(1f).clip(RoundedCornerShape(12.dp)).hairline(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh), contentScale = ContentScale.Crop)
+                for (k in 0 until minOf(3, imgs.length())) AsyncImage(imgs.optString(k), null, Modifier.weight(1f).aspectRatio(1f).clip(RoundedCornerShape(12.dp)).hairline(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).clickable { Viewer.open((0 until imgs.length()).map { imgs.optString(it) }, k) }, contentScale = ContentScale.Crop)
             }
         }
         Spacer(Modifier.height(10.dp))

@@ -43,3 +43,4 @@ android/local.properties
 .gmail.json
 
 .grabber-stats.json
+.grabber-log.json

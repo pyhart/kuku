@@ -72,6 +72,7 @@ fun Root() {
         }
     }
     UpdatePrompt()
+    ViewerHost()
     val isTab = tabs.any { it.route == route } && !ChatState.open
     CompositionLocalProvider(LocalOpenProfile provides { nav.navigate("me") }) {
     Scaffold(
@@ -88,6 +89,7 @@ fun Root() {
             } } }
         },
     ) { pad ->
+        Box(Modifier.fillMaxSize()) {
         CompositionLocalProvider(LocalBottomInset provides pad.calculateBottomPadding()) { NavHost(
             nav, "dashboard", Modifier,
             enterTransition = { fadeIn(tween(220)) + slideInHorizontally(tween(280)) { it / 14 } },
@@ -121,6 +123,8 @@ fun Root() {
                 PeopleListScreen(id, kind, name, { nav.popBackStack() }) { pid, pn -> nav.navigate("profile/${Uri.encode(pid)}/${Uri.encode(pn)}") }
             }
         } }
+        if (Me.signedIn) ProcessBubble(pad.calculateBottomPadding())
+        }
     }
     }
 }

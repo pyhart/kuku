@@ -103,16 +103,6 @@ fun BooksScreen(open: (String, String) -> Unit, favs: () -> Unit, comment: () ->
     NotifyOnFinish(lRun, "Likes finished")
     if (people) { FollowScreen(open, favs, comment, header = { item { ModeToggle(true) { people = it }; Spacer(Modifier.height(8.dp)) } }); return }
     Screen("Books", profile = false) {
-        if (v != null && (vRun || v.optInt("total") > 0)) item {
-            DismissCard("views", "${v.optJSONObject("novel")?.optString("title")}/${v.optInt("total")}/${v.optInt("done")}", !vRun) { LiveCard(v.optJSONObject("novel")?.optString("title").orEmpty().ifBlank { "Views" }, v.optInt("done"), v.optInt("total"), v.optInt("ok"), 0, v.optInt("fail"),
-                if (vRun) ({ scope.launch { try { Api.post("/api/stop") } catch (_: ApiError) {} } }) else null) }
-            Spacer(Modifier.height(10.dp))
-        }
-        if (l != null && (lRun || l.optInt("actionsTotal") > 0)) item {
-            DismissCard("likes", "${l.optJSONObject("novel")?.optString("title")}/${l.optInt("actionsTotal")}/${l.optInt("actionsDone")}", !lRun) { LiveCard(l.optJSONObject("novel")?.optString("title").orEmpty().ifBlank { "Likes" }, l.optInt("actionsDone"), l.optInt("actionsTotal"), l.optInt("liked"), l.optInt("already"), l.optInt("failed"),
-                if (lRun) ({ scope.launch { try { Api.post("/api/likes/stop") } catch (_: ApiError) {} } }) else null) }
-            Spacer(Modifier.height(10.dp))
-        }
         item { ModeToggle(false) { people = it }; Spacer(Modifier.height(8.dp)) }
         val p = book.picked
         if (p == null) {

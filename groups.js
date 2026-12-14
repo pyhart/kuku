@@ -208,7 +208,7 @@ async function voice(id, audio, seconds, email) {
   if (audio.length > 700 * 1024) throw new Error('The recording is too long.');
   const url = await upload(a, audio, 'm4a', 'audio/mp4');
   const r = await call(a, '/api/feeds/sendMessage', {}, `conversation_id=${enc(id)}&type=5&media_url=${enc(url)}&media_duration=${Math.max(1, Math.round(seconds || 1))}`);
-  if (r.status !== 'success') throw new Error(r.message || 'Mobi did not send it.');
+  if (r.status !== 'success') { try { require('./logs').add('chat', 'Voice not sent: ' + String(r.message || '').slice(0, 120), { email: a.email, conv: id }); } catch {} throw new Error(r.message || 'Mobi did not send it.'); }
   cache.delete('chat:' + a.email + ':' + id);
   return { ok: true };
 }
@@ -220,10 +220,10 @@ async function image(id, bytes, w, h, email) {
   const kind = bytes[0] === 0xff ? ['jpeg', 'image/jpeg'] : bytes[0] === 0x89 ? ['png', 'image/png'] : null;
   if (!kind) throw new Error('Use a JPEG or PNG picture.');
   const url = await upload(a, bytes, kind[0], kind[1]);
-  let body = `conversation_id=${enc(id)}&type=3&image_url=${enc(url)}`;
+  let body = `conversation_id=${enc(id)}&type=3&image_url=${enc(url)}&original_image_url=${enc(url)}`;
   if (w > 0 && h > 0) body += `&image_width=${Math.round(w)}&image_height=${Math.round(h)}`;
   const r = await call(a, '/api/feeds/sendMessage', {}, body);
-  if (r.status !== 'success') throw new Error(r.message || 'Mobi did not send it.');
+  if (r.status !== 'success') { try { require('./logs').add('chat', 'Picture not sent: ' + String(r.message || '').slice(0, 120), { email: a.email, conv: id }); } catch {} throw new Error(r.message || 'Mobi did not send it.'); }
   cache.delete('chat:' + a.email + ':' + id);
   return { ok: true };
 }

@@ -20,7 +20,8 @@ function reasonOf(r) {
   if (r.network) return 'Network error or timeout';
   if (r.status === 429 || /too many|frequent|rate/.test(m)) return 'Rate limited';
   if (r.status >= 500) return `Server error (HTTP ${r.status})`;
-  if (/token|login|permission|auth|expired|sign in/.test(m)) return 'Session rejected (log this account in again)';
+  if (/permission|forbidden|not allowed|restrict/.test(m) || r.status === 403) return 'Not allowed right now (Mobi follow limit or restriction, try later)';
+  if (/token|login|auth|expired|sign in/.test(m)) return 'Session rejected (log this account in again)';
   return r.message ? `Rejected: ${r.message.slice(0, 70)}` : 'Rejected by the server';
 }
 
@@ -62,17 +63,26 @@ async function start(opts) {
           const jobs = kind === 'comment' ? [null] : targets;
           for (const t of jobs) {
             if (stopFlag) break;
-            let r;
-            if (kind === 'followunfollow') {
-              // follow, then unfollow straight away: the person is notified of the follow, and the list stays clean
-              r = await once(pool, (agent) => mt.follow(acct.token, t.id, agent, acct.device));
-              if (r.ok || /already|exist/i.test(r.message || '')) { await sleep(300 + Math.random() * 400); const u = await once(pool, (agent) => mt.unfollow(acct.token, t.id, agent, acct.device)); if (!u.ok) r = u; else r = { ok: true }; }
-            }
-            else if (kind === 'follow') r = await once(pool, (agent) => mt.follow(acct.token, t.id, agent, acct.device));
-            else if (kind === 'unfollow') r = await once(pool, (agent) => mt.unfollow(acct.token, t.id, agent, acct.device));
-            else {
-              const text = comment.texts[i % comment.texts.length];
-              r = await once(pool, (agent) => mt.postComment(acct.token, { contentId: comment.contentId, episodeId: comment.episodeId, commentId: comment.commentId, content: text }, agent, acct.device));
+            const act = async () => {
+              let r;
+              if (kind === 'followunfollow') {
+                // follow, then unfollow straight away: the person is notified of the follow, and the list stays clean
+                r = await once(pool, (agent) => mt.follow(acct.token, t.id, agent, acct.device));
+                if (r.ok || /already|exist/i.test(r.message || '')) { await sleep(300 + Math.random() * 400); const u = await once(pool, (agent) => mt.unfollow(acct.token, t.id, agent, acct.device)); if (!u.ok) r = u; else r = { ok: true }; }
+              }
+              else if (kind === 'follow') r = await once(pool, (agent) => mt.follow(acct.token, t.id, agent, acct.device));
+              else if (kind === 'unfollow') r = await once(pool, (agent) => mt.unfollow(acct.token, t.id, agent, acct.device));
+              else {
+                const text = comment.texts[i % comment.texts.length];
+                r = await once(pool, (agent) => mt.postComment(acct.token, { contentId: comment.contentId, episodeId: comment.episodeId, commentId: comment.commentId, content: text }, agent, acct.device));
+              }
+              return r;
+            };
+            let r = await act();
+            // A stale token heals itself: sign in again with the saved password once, then retry this action.
+            if (!r.ok && /Session rejected/.test(reasonOf(r)) && opts.relogin && !acct._relogged) {
+              acct._relogged = true;
+              try { if (await opts.relogin(acct)) r = await act(); } catch {}
             }
             state.actionsDone++;
             if (r.ok) state.ok++;
@@ -81,7 +91,7 @@ async function start(opts) {
               state.failed++;
               const why = reasonOf(r); bump(why);
               if (state.failed === 1 || state.failed % 25 === 0) require('./logs').add(kind, why, { email: acct.email });
-              if (/Session rejected/.test(why)) { const left = jobs.length - jobs.indexOf(t) - 1; state.failed += left; state.actionsDone += left; break; }
+              if (/Session rejected|Not allowed right now/.test(why)) { const left = jobs.length - jobs.indexOf(t) - 1; state.failed += left; state.actionsDone += left; break; }
             }
             await sleep(80 + Math.random() * 120);
           }

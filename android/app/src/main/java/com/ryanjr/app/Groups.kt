@@ -254,10 +254,13 @@ private fun ChatsHome(
     val shown = joined.filter { q.isBlank() || it.optString("name").contains(q.trim(), true) }
     val dms = (convs?.arr("items") ?: emptyList()).filter { it.optString("id").startsWith("sc_") }
     // Notices = Mobi's own messages (tags, followers, rewards) from the chat feed, plus its announcements.
-    val allNotes = remember(convs, notices) {
+    var cleared by remember { mutableStateOf(Api.prefs.getStringSet("notices_cleared", emptySet()).orEmpty()) }
+    fun noteKey(n: JSONObject) = n.optString("title") + "|" + n.optString("text") + "|" + n.optLong("at")
+    fun clearNotes(list: List<JSONObject>) { cleared = cleared + list.map { noteKey(it) }; Api.prefs.edit().putStringSet("notices_cleared", cleared.toList().takeLast(2000).toSet()).apply() }
+    val allNotes = remember(convs, notices, cleared) {
         val feedNotes = (convs?.arr("items") ?: emptyList()).filter { val id = it.optString("id"); !id.startsWith("sc_") && !id.startsWith("gc_") && !id.startsWith("gsm_") && it.optString("text").isNotBlank() }
             .map { obj("title" to it.optString("text"), "text" to it.optString("sub"), "url" to it.optString("url"), "at" to it.optLong("at")) }
-        feedNotes + notices
+        (feedNotes + notices).filter { noteKey(it) !in cleared }
     }
         .filter { q.isBlank() || it.optString("id").contains(q.trim(), true) || it.optString("text").contains(q.trim(), true) }
     val pending = (notes?.arr("notices") ?: emptyList()).filter { (it.optJSONArray("actions")?.length() ?: 0) > 0 }
@@ -280,25 +283,6 @@ private fun ChatsHome(
             Spacer(Modifier.height(6.dp))
         }
         if (tab == "notices") {
-            if (allNotes.isEmpty()) item { Text("No notices", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)) }
-            items(allNotes.size) { k ->
-                val n = allNotes[k]; val link = n.optString("url")
-                Seg(k, allNotes.size, if (link.isNotBlank()) ({ openLink(ctx, link, openProfile) }) else null) {
-                    TitleSub(n.optString("title"), n.optString("text"))
-                    if (link.isNotBlank()) Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        } else if (tab == "chats") {
-            if (dms.isEmpty()) item { Text("No private chats yet.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)) }
-            items(dms.size) { k ->
-                val c = dms[k]
-                val dmName = c.optString("name").ifBlank { c.optString("sub").ifBlank { when { c.optString("id").startsWith("nf_") -> "New followers"; c.optString("id").startsWith("csm_") || c.optString("id").startsWith("lsm_") -> "Notices"; else -> c.optString("id") } } }
-                Seg(k, dms.size, { open(c.optString("id"), dmName, c.optString("image")) }) {
-                    Avatar(c.optString("image"), dmName, 44.dp); Spacer(Modifier.width(12.dp))
-                    TitleSub(dmName, c.optString("text"))
-                }
-            }
-        } else {
             if (pending.isNotEmpty()) {
                 item { SectionTitle("Requests · ${pending.size}") }
                 items(pending.size) { k ->
@@ -320,6 +304,26 @@ private fun ChatsHome(
                     }
                 }
             }
+            if (allNotes.isEmpty() && pending.isEmpty()) item { Text("No notices", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)) }
+            if (allNotes.isNotEmpty()) item { Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { TextButton({ clearNotes(allNotes) }) { Text("Clear all") } } }
+            items(allNotes.size) { k ->
+                val n = allNotes[k]; val link = n.optString("url")
+                Seg(k, allNotes.size, if (link.isNotBlank()) ({ openLink(ctx, link, openProfile) }) else null) {
+                    TitleSub(n.optString("title"), n.optString("text"))
+                    if (link.isNotBlank()) Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        } else if (tab == "chats") {
+            if (dms.isEmpty()) item { Text("No private chats yet.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)) }
+            items(dms.size) { k ->
+                val c = dms[k]
+                val dmName = c.optString("name").ifBlank { c.optString("sub").ifBlank { when { c.optString("id").startsWith("nf_") -> "New followers"; c.optString("id").startsWith("csm_") || c.optString("id").startsWith("lsm_") -> "Notices"; else -> c.optString("id") } } }
+                Seg(k, dms.size, { open(c.optString("id"), dmName, c.optString("image")) }) {
+                    Avatar(c.optString("image"), dmName, 44.dp); Spacer(Modifier.width(12.dp))
+                    TitleSub(dmName, c.optString("text"))
+                }
+            }
+        } else {
             if (job != null && (running || (job?.optInt("done") ?: 0) > 0)) item {
                 Seg(0, 1) {
                     TitleSub(if (running) "Joining" else "Joined", "${job?.optInt("done")} of ${job?.optInt("total")} · ${job?.optInt("ok")} joined · ${job?.optInt("failed")} failed")

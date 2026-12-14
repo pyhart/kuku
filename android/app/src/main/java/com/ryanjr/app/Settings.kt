@@ -52,6 +52,7 @@ private val menu = listOf(
     Triple("look", "Appearance and behaviour", Icons.Rounded.Palette),
     Triple("storylang", "Story language", Icons.Rounded.Language),
     Triple("bonus", "Bonus regions", Icons.Rounded.Public),
+    Triple("procs", "Processes", Icons.Rounded.Sync),
     Triple("speed", "Performance", Icons.Rounded.Speed),
     Triple("follow", "Follow", Icons.Rounded.PersonAdd),
     Triple("proxies", "Proxies", Icons.Rounded.VpnLock),
@@ -84,6 +85,7 @@ fun SettingsPage(id: String, back: () -> Unit) {
         "look" -> LookPage(back)
         "storylang" -> StoryLanguagePage(back)
         "bonus" -> BonusRegionsPage(back)
+        "procs" -> ProcessesPage(back)
         "speed" -> SpeedPage(back)
         "grabber" -> GrabberPage(back)
         "follow" -> FollowSettingsPage(back)
@@ -621,7 +623,7 @@ fun GrabberPage(back: () -> Unit) {
                         items(rows.size) { k ->
                             val gr = rows[k]; val id = gr.optString("id"); val on = id in only
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Text(gr.optString("name"), Modifier.weight(1f), maxLines = 2, style = MaterialTheme.typography.bodyMedium)
+                                Column(Modifier.weight(1f)) { Text(gr.optString("name"), maxLines = 2, style = MaterialTheme.typography.bodyMedium); if (!gr.optBoolean("joined", true)) Text("Not joined", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                                 Switch(on, { v -> saveScope("only", if (v) only + id else only - id) })
                             }
                         }
@@ -645,7 +647,7 @@ fun GrabberPage(back: () -> Unit) {
                         items(rows.size) { k ->
                             val gr = rows[k]; val id = gr.optString("id"); val on = id in skip
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Text(gr.optString("name"), Modifier.weight(1f), maxLines = 2, style = MaterialTheme.typography.bodyMedium)
+                                Column(Modifier.weight(1f)) { Text(gr.optString("name"), maxLines = 2, style = MaterialTheme.typography.bodyMedium); if (!gr.optBoolean("joined", true)) Text("Not joined", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                                 Switch(on, { v -> save(enabled, old, chosen, noW, exclude = if (v) skip + id else skip - id) })
                             }
                         }

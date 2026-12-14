@@ -349,6 +349,11 @@ function usable(emails, includeGrabOnly) {
   return accounts.filter((a) => a.status === 'ok' && a.token && !mainLib.isMain(a.email) && (includeGrabOnly || !require('./grabber').isNoWorker(a.email)) && (!set || set.has(norm(a.email))));
 }
 
+// One stored account by email, the main one included, when it has a token or a saved password to sign in with.
+function byEmail(email) { syncPrimary(); const a = accounts.find((x) => norm(x.email) === norm(email)); return a && (a.token || a.password) ? a : null; }
+// Signs one account in again with its saved password (used when Mobi rejects its token).
+async function relogin(a) { if (!a || !a.password) return false; await loginOne(a); save(); return a.status === 'ok' && Boolean(a.token); }
+
 // Every account (not the main one) with whether it is logged in right now, so lists never lose an account that is busy logging in.
 // Credentials of one stored account (used to switch the session to it).
 function credsOf(email) {
@@ -392,4 +397,4 @@ async function refreshProfiles(maxAge = 3 * 86400000) {
 }
 setTimeout(() => { refreshProfiles(); setInterval(() => refreshProfiles(), 6 * 3600000); }, 90000).unref();
 
-module.exports = { credsOf, demotePrimary, refreshProfiles, everyone, exportText, editProfile, randomName, syncFromCloud, parseText, addMany, addCreated, remove, startLogin, stopLogin, summary, view, usable, classify };
+module.exports = { byEmail, relogin, credsOf, demotePrimary, refreshProfiles, everyone, exportText, editProfile, randomName, syncFromCloud, parseText, addMany, addCreated, remove, startLogin, stopLogin, summary, view, usable, classify };

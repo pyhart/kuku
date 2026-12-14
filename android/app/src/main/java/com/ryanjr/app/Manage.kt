@@ -75,10 +75,6 @@ fun AccountsScreen(create: () -> Unit) {
             }
         }
     }) {
-        if (b != null && b.optBoolean("running")) item {
-            LiveCard("Creating accounts", b.optInt("ok") + b.optInt("fail"), b.optInt("total"), b.optInt("ok"), 0, b.optInt("fail"), { act("/api/accounts/create/bulk/stop") })
-            Spacer(Modifier.height(10.dp))
-        }
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 StatTile("Total", fmt(d?.optInt("total") ?: 0), Modifier.weight(1f))
@@ -180,10 +176,6 @@ fun CreateScreen(back: () -> Unit) {
         Icon(if (ready) Icons.Rounded.Link else Icons.Rounded.LinkOff, if (ready) "Mail service connected" else "Mail service not connected", Modifier.padding(horizontal = 12.dp), tint = if (ready) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
     }) {
         val b = bulk
-        if (b != null && (running || b.optInt("total") > 0)) item {
-            LiveCard("Creating accounts", b.optInt("ok") + b.optInt("fail"), b.optInt("total"), b.optInt("ok"), 0, b.optInt("fail"), if (running) ({ scope.launch { try { Api.post("/api/accounts/create/bulk/stop") } catch (_: ApiError) {} } }) else null)
-            Spacer(Modifier.height(10.dp))
-        }
         item {
             val srcs = listOf("kuku" to "Temp mail", "gmail" to "Gmail", "own" to "Own email")
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) { srcs.forEachIndexed { k, (id, l) -> SegmentedButton(src == id, { pick(id) }, SegmentedButtonDefaults.itemShape(k, srcs.size)) { Text(l, maxLines = 1, style = MaterialTheme.typography.labelMedium) } } }

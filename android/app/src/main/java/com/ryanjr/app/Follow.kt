@@ -111,7 +111,6 @@ fun FollowScreen(open: (String, String) -> Unit, favs: () -> Unit, comment: () -
         IconButton(comment) { Icon(Icons.Rounded.ChatBubbleOutline, "Comment") }
     }) {
         header()
-        liveItem(live, scope)
         item { SearchField(q, { q = it }, { search() }) }
         item {
             Spacer(Modifier.height(8.dp))
@@ -170,7 +169,6 @@ fun ProfileScreen(id: String, name: String, back: () -> Unit, openList: (String)
             }
         }
     }) {
-        liveItem(live, scope)
         item {
             ProfileHead(i, name, err, { viewer = true }, openList)
             Spacer(Modifier.height(12.dp))
@@ -235,7 +233,6 @@ fun PeopleListScreen(id: String, kind: String, name: String, back: () -> Unit, o
         run(k, pick(all))
     }
     Screen(if (kind == "followers") "Followers" else "Following", back) {
-        liveItem(live, scope)
         item {
             SearchField(filter, { filter = it }, {}, "Search")
             Spacer(Modifier.height(8.dp))
@@ -291,7 +288,6 @@ fun CommentScreen(back: () -> Unit) {
         }
     }, { confirm = false })
     Screen("Comment", back) {
-        liveItem(live, scope)
         if (p == null) bookPicker(book, scope) else {
             item { PickedBook(p) { book.picked = null } }
             item {
