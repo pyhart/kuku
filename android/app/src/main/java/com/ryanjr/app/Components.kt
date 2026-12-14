@@ -168,8 +168,9 @@ fun StatTile(label: String, value: String, modifier: Modifier = Modifier, icon: 
         shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh,
         modifier = modifier.hairline(RoundedCornerShape(20.dp)).then(if (onClick != null) Modifier.pressable(RoundedCornerShape(20.dp), onClick) else Modifier),
     ) {
-        Column(Modifier.fillMaxWidth().padding(vertical = 16.dp, horizontal = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(value, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, color = MaterialTheme.colorScheme.onSurface, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        val word = value.any { !it.isDigit() && it !in ".,KkMm+-" }
+        Column(Modifier.fillMaxWidth().padding(vertical = if (word) 12.dp else 16.dp, horizontal = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(value, style = if (word) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, color = MaterialTheme.colorScheme.onSurface, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         }
     }

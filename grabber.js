@@ -30,7 +30,13 @@ const save = () => { try { fs.writeFileSync(FILE, JSON.stringify(cfg)); } catch 
 let getAccounts = () => [];            // set by the server: (emails) => [{ email, token, device, password }]
 const setAccountProvider = (fn) => { getAccounts = fn; };
 
-const stats = { grabbed: 0, points: 0, missed: 0, errors: 0, lastGrab: null, lastMs: null, head: 0, watching: 0, oldLeft: 0, oldPass: 0, skipped: 0, full: 0, beat: 0, byLang: {} };
+const stats = { grabbed: 0, points: 0, missed: 0, oldMissed: 0, since: 0, errors: 0, lastGrab: null, lastMs: null, head: 0, watching: 0, oldLeft: 0, oldPass: 0, skipped: 0, full: 0, beat: 0, byLang: {} };
+// The counters survive a restart; Reset (in the app) starts them from zero again.
+const STATS_FILE = path.join(__dirname, '.grabber-stats.json');
+try { const o = JSON.parse(fs.readFileSync(STATS_FILE, 'utf8')); for (const k of ['grabbed', 'points', 'missed', 'oldMissed', 'errors', 'skipped', 'lastGrab', 'lastMs']) if (o[k] !== undefined) stats[k] = o[k]; if (o.byLang) stats.byLang = o.byLang; stats.since = o.since || Date.now(); } catch { stats.since = Date.now(); }
+let lastSaved = '';
+setInterval(() => { try { const j = JSON.stringify({ grabbed: stats.grabbed, points: stats.points, missed: stats.missed, oldMissed: stats.oldMissed, errors: stats.errors, skipped: stats.skipped, lastGrab: stats.lastGrab, lastMs: stats.lastMs, byLang: stats.byLang, since: stats.since }); if (j !== lastSaved) { fs.writeFileSync(STATS_FILE, j); lastSaved = j; } } catch {} }, 10000).unref();
+function resetStats() { for (const k of ['grabbed', 'points', 'missed', 'oldMissed', 'errors', 'skipped']) stats[k] = 0; stats.byLang = {}; stats.lastGrab = null; stats.lastMs = null; stats.since = Date.now(); log.length = 0; return true; }
 const log = [];
 const pushLog = (e) => { log.unshift({ at: Date.now(), ...e }); if (log.length > 80) log.length = 80; };
 
@@ -93,7 +99,7 @@ async function claim(id, why, seenAt) {
       return true;
     }
     const msg = String(r.message || '');
-    if (/already|opened|received|taken|empty|no rewards|none left/i.test(msg)) { if (!/already (open|receiv)/i.test(msg) && !lost) { lost = true; stats.missed++; bump(lang, 'missed', 1); pushLog({ id, ok: false, why, missed: true, ms, lang }); } continue; }
+    if (/already|opened|received|taken|empty|no rewards|none left/i.test(msg)) { if (!/already (open|receiv)/i.test(msg) && !lost) { lost = true; if (why === 'old box') stats.oldMissed++; else { stats.missed++; bump(lang, 'missed', 1); } pushLog({ id, ok: false, why, missed: true, ms, lang, msg: msg.slice(0, 60) }); } continue; }
     stats.errors++; pushLog({ id, ok: false, why, account: a.email, msg: msg.slice(0, 60) });
   }
   return false;
@@ -249,7 +255,7 @@ function start() {
   const guard = (fn) => fn(gen).catch((e) => { pushLog({ info: 'restarting after: ' + e.message }); if (gen === run && cfg.enabled) setTimeout(() => guard(fn), 2000); });
   guard(headLoop); guard(watchLoop); guard(oldLoop); guard(feedLoop);
   // watchdog: if the loops stop beating, start fresh
-  timer = setInterval(() => { if (cfg.enabled && gen === run && Date.now() - stats.beat > 20000) { pushLog({ info: 'stalled, restarting' }); start(); } }, 5000);
+  timer = setInterval(() => { if (cfg.enabled && gen === run && Date.now() - stats.beat > 20000) { pushLog({ info: 'stalled, restarting' }); if (!start()) setTimeout(function again() { if (cfg.enabled && !start()) setTimeout(again, 15000); }, 15000); } }, 5000);
   return true;
 }
 function stop(quiet) { run++; if (timer) { clearInterval(timer); timer = null; } active.clear(); if (!quiet) pushLog({ info: 'stopped' }); }
@@ -277,6 +283,7 @@ function setConfig(b) {
 }
 const isNoWorker = (email) => cfg.noWorker.includes(String(email || '').trim().toLowerCase());
 const status = () => ({ enabled: cfg.enabled, accounts: cfg.accounts, noWorker: cfg.noWorker, old: cfg.old, oldOnly: cfg.oldOnly, mode: cfg.mode, scope: cfg.scope, only: cfg.only, lang: cfg.lang || 0, safe: { ...cfg.safe, used: { ...usedToday() } }, exclude: cfg.exclude, feed: { ready: feed.ready, boxes: feed.boxes }, running: cfg.enabled && Date.now() - stats.beat < 20000, stats: { ...stats, beat: undefined }, log: log.slice(0, 40) });
-const boot = () => { if (cfg.enabled) setTimeout(() => { if (!start()) { cfg.enabled = false; save(); } }, 6000); };
+// After a restart the accounts may not be signed in yet: keep the switch on and try again until they are.
+const boot = () => { if (!cfg.enabled) return; const again = () => { if (cfg.enabled && !start()) setTimeout(again, 15000); }; setTimeout(again, 6000); };
 
-module.exports = { isNoWorker, setAccountProvider, setConfig, status, boot };
+module.exports = { resetStats, isNoWorker, setAccountProvider, setConfig, status, boot };

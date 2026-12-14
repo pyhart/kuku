@@ -11,6 +11,9 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.background
 import androidx.compose.material.icons.rounded.CardGiftcard
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
@@ -58,17 +61,78 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 /** Groups and chats live on this phone: the saved copy shows at once. New data is only fetched while "Keep chats updated" is on. */
+/** A saved chat keeps every message ever seen. Messages the sender later removed stay here and get a small mark. */
+private fun mergeChat(old: JSONObject?, fresh: JSONObject): JSONObject {
+    val fm = fresh.optJSONArray("messages") ?: return fresh
+    val keep = java.util.TreeMap<Long, JSONObject>()
+    val freshIds = HashSet<Long>()
+    var low = Long.MAX_VALUE
+    for (i in 0 until fm.length()) { val m = fm.getJSONObject(i); val id = m.optLong("id"); freshIds.add(id); if (id < low) low = id; keep[id] = m }
+    val om = old?.optJSONArray("messages")
+    if (om != null) for (i in 0 until om.length()) {
+        val m = om.getJSONObject(i); val id = m.optLong("id")
+        if (id in freshIds) continue
+        if (fm.length() > 0 && id >= low) m.put("gone", true)
+        keep[id] = m
+    }
+    val out = org.json.JSONArray(); keep.values.forEach { out.put(it) }
+    return JSONObject(fresh.toString()).put("messages", out)
+}
+
+/** Opens what a notice points at: a person, a post (with its comments to reply to), or a web page. */
+private fun openLink(ctx: android.content.Context, url: String, openProfile: (String, String) -> Unit) {
+    val u = url.removePrefix("mangatoon://")
+    val num = { names: List<String> -> names.firstNotNullOfOrNull { n -> Regex("[?&]$n=(\\d+)").find(u)?.groupValues?.get(1) } }
+    val user = num(listOf("userId", "user_id"))
+    val post = if (u.contains("post", true) || u.contains("community", true)) num(listOf("postId", "post_id", "content_id", "id")) else null
+    when {
+        user != null && post == null -> openProfile(user, "")
+        post != null -> { PostNav.go?.invoke(obj("id" to post, "text" to "", "user" to obj("id" to "", "name" to ""))) }
+        u.startsWith("http") -> try { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(u))) } catch (_: Exception) {}
+        else -> toast(ctx, "Nothing to open for this notice.")
+    }
+}
+
+/** The chat list keeps every conversation ever seen, so a chat does not vanish when Mobi stops listing it. */
+private fun mergeConvs(old: JSONObject?, fresh: JSONObject): JSONObject {
+    val fm = fresh.optJSONArray("items") ?: return fresh
+    val seen = HashSet<String>(); val out = org.json.JSONArray()
+    for (i in 0 until fm.length()) { val c = fm.getJSONObject(i); seen.add(c.optString("id")); out.put(c) }
+    val om = old?.optJSONArray("items")
+    if (om != null) for (i in 0 until om.length()) { val c = om.getJSONObject(i); if (c.optString("id") !in seen) out.put(c) }
+    val list = (0 until out.length()).map { out.getJSONObject(it) }.sortedByDescending { it.optLong("at") }
+    return JSONObject(fresh.toString()).put("items", org.json.JSONArray(list))
+}
+
+/** Joins two saved copies of one chat by message id (used when importing a backup). */
+private fun unionChat(a: JSONObject, b: JSONObject): JSONObject {
+    val keep = java.util.TreeMap<Long, JSONObject>()
+    for (src in listOf(a, b)) { val ms = src.optJSONArray("messages") ?: continue; for (i in 0 until ms.length()) { val m = ms.getJSONObject(i); val id = m.optLong("id"); if (keep[id] == null || m.optBoolean("gone").not()) keep[id] = m } }
+    val out = org.json.JSONArray(); keep.values.forEach { out.put(it) }
+    return JSONObject(b.toString()).put("messages", out)
+}
+
 private object Local {
     fun get(key: String): JSONObject? = try { JSONObject(Api.prefs.getString("c_$key", null) ?: "") } catch (_: Exception) { null }
     fun put(key: String, v: JSONObject) { Api.prefs.edit().putString("c_$key", v.toString()).apply() }
     fun everything(): JSONObject {
         val o = JSONObject()
-        Api.prefs.all.forEach { (k, v) -> if ((k.startsWith("c_chat_") || k.startsWith("c_groups_")) && v is String) o.put(k, v) }
+        Api.prefs.all.forEach { (k, v) -> if ((k.startsWith("c_chat_") || k.startsWith("c_groups_") || k.startsWith("c_convs_")) && v is String) o.put(k, v) }
         return o
     }
     fun restore(o: JSONObject): Int {
         var n = 0; val e = Api.prefs.edit()
-        o.keys().forEach { k -> if ((k.startsWith("c_chat_") || k.startsWith("c_groups_")) && o.opt(k) is String) { e.putString(k, o.getString(k)); n++ } }
+        o.keys().forEach { k ->
+            if ((k.startsWith("c_chat_") || k.startsWith("c_groups_") || k.startsWith("c_convs_")) && o.opt(k) is String) {
+                var v = o.getString(k)
+                try {
+                    val mine = Api.prefs.getString(k, null)
+                    if (mine != null && k.startsWith("c_chat_")) v = unionChat(JSONObject(mine), JSONObject(v)).toString()
+                    else if (mine != null && k.startsWith("c_convs_")) v = mergeConvs(JSONObject(mine), JSONObject(v)).toString()
+                } catch (_: Exception) {}
+                e.putString(k, v); n++
+            }
+        }
         e.apply(); return n
     }
 }
@@ -154,7 +218,7 @@ private fun ChatsHome(
     suspend fun load() {
         try { val d = Api.get("/api/groups$q1"); if (d.toString() != data?.toString()) { data = d; Local.put(key, d) } } catch (_: ApiError) {}
         try { val n = Api.get("/api/groups/notices$q1"); if (n.toString() != notes?.toString()) { notes = n; Local.put("notes_$email", n) } } catch (_: ApiError) {}
-        try { val n = Api.get("/api/groups/conversations$q1"); if (n.toString() != convs?.toString()) { convs = n; Local.put("convs_$email", n) } } catch (_: ApiError) {}
+        try { val n = mergeConvs(convs, Api.get("/api/groups/conversations$q1")); if (n.toString() != convs?.toString()) { convs = n; Local.put("convs_$email", n) } } catch (_: ApiError) {}
     }
     // Quiet loading: only when the switch is on (or the very first time, when nothing is saved yet). No spinner, the list just updates.
     LaunchedEffect(email, sync) {
@@ -188,7 +252,13 @@ private fun ChatsHome(
     val rank = (data?.arr("rank") ?: emptyList()).filter { !it.optBoolean("joined") }
     val shownRank = rank.filter { qRank.isBlank() || it.optString("name").contains(qRank.trim(), true) }
     val shown = joined.filter { q.isBlank() || it.optString("name").contains(q.trim(), true) }
-    val dms = (convs?.arr("items") ?: emptyList()).filter { val id = it.optString("id"); !id.startsWith("gc_") && !id.startsWith("gsm_") && !id.startsWith("sm_") }
+    val dms = (convs?.arr("items") ?: emptyList()).filter { it.optString("id").startsWith("sc_") }
+    // Notices = Mobi's own messages (tags, followers, rewards) from the chat feed, plus its announcements.
+    val allNotes = remember(convs, notices) {
+        val feedNotes = (convs?.arr("items") ?: emptyList()).filter { val id = it.optString("id"); !id.startsWith("sc_") && !id.startsWith("gc_") && !id.startsWith("gsm_") && it.optString("text").isNotBlank() }
+            .map { obj("title" to it.optString("text"), "text" to it.optString("sub"), "url" to it.optString("url"), "at" to it.optLong("at")) }
+        feedNotes + notices
+    }
         .filter { q.isBlank() || it.optString("id").contains(q.trim(), true) || it.optString("text").contains(q.trim(), true) }
     val pending = (notes?.arr("notices") ?: emptyList()).filter { (it.optJSONArray("actions")?.length() ?: 0) > 0 }
     val who = choices.firstOrNull { it.optString("email").equals(email, true) } ?: choices.firstOrNull()
@@ -210,8 +280,14 @@ private fun ChatsHome(
             Spacer(Modifier.height(6.dp))
         }
         if (tab == "notices") {
-            if (notices.isEmpty()) item { Text("No notices", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)) }
-            items(notices.size) { k -> val n = notices[k]; Seg(k, notices.size) { TitleSub(n.optString("title"), n.optString("text")) } }
+            if (allNotes.isEmpty()) item { Text("No notices", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)) }
+            items(allNotes.size) { k ->
+                val n = allNotes[k]; val link = n.optString("url")
+                Seg(k, allNotes.size, if (link.isNotBlank()) ({ openLink(ctx, link, openProfile) }) else null) {
+                    TitleSub(n.optString("title"), n.optString("text"))
+                    if (link.isNotBlank()) Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
         } else if (tab == "chats") {
             if (dms.isEmpty()) item { Text("No private chats yet.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)) }
             items(dms.size) { k ->
@@ -278,7 +354,7 @@ private fun ChatsHome(
 
     // The plus button: find a group to join, or a person to open.
     if (plus) ModalBottomSheet(onDismissRequest = closePlus, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(Modifier.imePadding().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+        Column(Modifier.fillMaxHeight(0.92f).imePadding().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                 SegmentedButton(!people, { people = false }, SegmentedButtonDefaults.itemShape(0, 2)) { Text("Groups") }
                 SegmentedButton(people, { people = true }, SegmentedButtonDefaults.itemShape(1, 2)) { Text("People") }
@@ -289,7 +365,7 @@ private fun ChatsHome(
                     scope.launch { try { found = Api.get("/api/people/search?q=${Api.enc(qRank.trim())}&scope=all").arr("items") } catch (_: ApiError) { found = emptyList() } }
                 })
                 Spacer(Modifier.height(8.dp))
-                LazyColumn(Modifier.weight(1f, fill = false).heightIn(max = 520.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     items(found.size) { k ->
                         val u = found[k]
                         Seg(k, found.size, { closePlus(); openProfile(u.optString("id"), u.optString("name")) }) {
@@ -304,7 +380,7 @@ private fun ChatsHome(
                     OutlinedButton({ ask = "all" }, Modifier.weight(1f), enabled = !running && rank.isNotEmpty(), contentPadding = PaddingValues(horizontal = 8.dp)) { Text("All accounts join all", maxLines = 1) }
                 }
                 if (rank.isEmpty()) Text("Nothing left to join.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(8.dp))
-                LazyColumn(Modifier.weight(1f, fill = false).heightIn(max = 520.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     items(shownRank.size) { k ->
                         val g = shownRank[k]
                         Seg(k, shownRank.size) {
@@ -342,7 +418,8 @@ private fun ChatPage(id: String, name: String, image: String, email: String, cho
     suspend fun load() {
         try {
             val d = Api.get("/api/groups/chat?id=" + enc(id) + if (email.isNotBlank()) "&email=" + enc(email) else "")
-            if (d.optJSONArray("messages")?.toString() != data?.optJSONArray("messages")?.toString()) { data = d; Local.put(key, d) }
+            val merged = mergeChat(data, d)
+            if (merged.optJSONArray("messages")?.toString() != data?.optJSONArray("messages")?.toString()) { data = merged; Local.put(key, merged) }
         } catch (_: ApiError) {}
     }
     // Quiet loading only while the switch is on (or once, when nothing is saved yet). Each account keeps its own saved copy.
@@ -452,6 +529,15 @@ private fun ChatPage(id: String, name: String, image: String, email: String, cho
                 navigationIcon = { IconButton({ if (find) { find = false; q = "" } else back() }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
                 actions = {
                     IconButton({ if (find) { find = false; q = "" } else find = true }) { Icon(if (find) Icons.Rounded.Close else Icons.Rounded.Search, "Search") }
+                    IconButton({
+                        val df = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
+                        val txt = all.joinToString("\n") { m ->
+                            val who2 = if (ownUid.isNotBlank() && m.optString("from") == ownUid) "Me" else byId[m.optString("from")]?.optString("name").orEmpty().ifBlank { m.optString("from") }
+                            val body = m.optString("text").ifBlank { when (m.optInt("type")) { 3 -> "[Picture]"; 5 -> "[Voice]"; else -> m.optString("sub") } }
+                            "${df.format(Date(m.optLong("at") * 1000))}  $who2: $body" + if (m.optBoolean("gone")) "  (removed by the sender)" else ""
+                        }
+                        ctx.startActivity(android.content.Intent.createChooser(android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, txt), "Export chat"))
+                    }) { Icon(Icons.Rounded.Share, "Export chat") }
                     IconButton(onSwitch) { Avatar(null, (who?.optString("nickname") ?: "").ifBlank { who?.optString("email") ?: "?" }, 32.dp) }
                 },
             )
@@ -578,7 +664,10 @@ private fun ChatPage(id: String, name: String, image: String, email: String, cho
                                             }
                                             Text(shown, style = MaterialTheme.typography.bodyMedium, color = onBubble)
                                         }
-                                        Text(SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(m.optLong("at") * 1000)), style = MaterialTheme.typography.labelSmall, color = onBubble.copy(alpha = 0.65f), modifier = Modifier.align(Alignment.End))
+                                        Row(Modifier.align(Alignment.End), verticalAlignment = Alignment.CenterVertically) {
+                                            if (m.optBoolean("gone")) { Icon(Icons.Rounded.DeleteOutline, "Removed by the sender", Modifier.size(12.dp), tint = onBubble.copy(alpha = 0.65f)); Spacer(Modifier.width(3.dp)) }
+                                            Text(SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(m.optLong("at") * 1000)), style = MaterialTheme.typography.labelSmall, color = onBubble.copy(alpha = 0.65f))
+                                        }
                                     }
                                 }
                                 DropdownMenu(menu, { menu = false }) {

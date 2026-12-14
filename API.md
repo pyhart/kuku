@@ -147,3 +147,5 @@ After 6 wrong passwords from one address, sign in is paused for 2 minutes.
 When Gmail is on, every new account gets the next address `name+k2@gmail.com`, `+k3`, and so on. The server reads the code from the inbox with the app password.
 
 - `GET|POST /api/daily?regions=en,id` reads or claims the daily bonus of each listed language server (en, id, es, pt, fr, de, th, vi, ar), one every 3 seconds. Answer has `regions[]` with `region`, `ok`, `total`, `left`, `claimed`, `message`.
+
+- `POST /api/grabber/reset` sets the grabber counters (grabbed, points, missed, old boxes already empty) back to zero. The counters are saved in `.grabber-stats.json` and survive a restart.

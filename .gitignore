@@ -41,3 +41,5 @@ android/local.properties
 
 # Gmail address and app password for new accounts
 .gmail.json
+
+.grabber-stats.json

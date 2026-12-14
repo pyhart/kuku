@@ -575,6 +575,8 @@ fun GrabberPage(back: () -> Unit) {
         busy = false
     }
     var skipOpen by remember { mutableStateOf(false) }
+    var askReset by remember { mutableStateOf(false) }
+    var logOpen by remember { mutableStateOf(false) }
     var safeOpen by remember { mutableStateOf(false) }
     var onlyOpen by remember { mutableStateOf(false) }
     var langOpen by remember { mutableStateOf(false) }
@@ -673,6 +675,22 @@ fun GrabberPage(back: () -> Unit) {
                 Button({ val p = JSONObject(); names.forEach { (k, _) -> p.put(k, (vals[k] ?: "").toIntOrNull() ?: 0) }; saveSafe(p); toast(ctx, "Saved") }, Modifier.fillMaxWidth().padding(top = 12.dp)) { Text("Save") }
             }
         }
+    } else if (logOpen) {
+        val log = d?.arr("log") ?: emptyList()
+        Screen("Grabber log", { logOpen = false }, profile = false) {
+            if (log.isEmpty()) item { Text("Nothing yet.", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)) }
+            items(log.size) { k ->
+                val e = log[k]
+                val t = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(e.optLong("at")))
+                val txt = when {
+                    e.has("info") -> e.optString("info")
+                    e.optBoolean("ok") -> "Grabbed ${e.optInt("value")} points · ${e.optString("why")}" + (if (e.has("ms")) " · ${e.optInt("ms")} ms" else "")
+                    e.optBoolean("missed") -> "Missed · ${e.optString("why")}" + e.optString("msg").let { if (it.isBlank()) "" else " · $it" }
+                    else -> "Failed · ${e.optString("msg").ifBlank { e.optString("why") }}"
+                }
+                Seg(k, log.size) { TitleSub(txt, t) }
+            }
+        }
     } else if (langOpen) {
         val by = st?.optJSONObject("byLang")
         val cur = d?.optInt("lang") ?: 0
@@ -697,8 +715,21 @@ fun GrabberPage(back: () -> Unit) {
                 StatTile("Missed", "${st?.optInt("missed") ?: 0}", Modifier.weight(1f))
                 StatTile("Reaction", if (ms > 0) "$ms ms" else "-", Modifier.weight(1f))
             }
+            Row(Modifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                val oldEmpty = st?.optInt("oldMissed") ?: 0
+                Text(if (oldEmpty > 0) "Old boxes already empty: $oldEmpty" else "", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f).padding(start = 8.dp))
+                TextButton({ logOpen = true }) { Text("Log") }
+                TextButton({ askReset = true }) { Text("Reset") }
+            }
+            if (askReset) Confirm("Set Grabbed, Points and Missed back to zero?", { askReset = false; scope.launch { try { Api.post("/api/grabber/reset") } catch (_: ApiError) {} } }, { askReset = false })
         }
-        item { SwitchRow(0, 2, "Grabber", enabled) { on -> if (on && chosen.isEmpty()) Unit else save(on, old, chosen, noW) } }
+        item {
+            val live = d?.optBoolean("running") == true
+            Seg(0, 2) {
+                TitleSub("Grabber", if (!enabled) "Off" else if (live) "Running on the server" else "Starting")
+                Switch(enabled, { on -> if (on && chosen.isEmpty()) Unit else save(on, old, chosen, noW) })
+            }
+        }
         item {
             val safeOn = safe?.optBoolean("on") ?: false
             Seg(1, 2, { safeOpen = true }) {
@@ -754,19 +785,6 @@ fun GrabberPage(back: () -> Unit) {
                     }
                 }
             }
-        }
-        item { SectionTitle("Activity") }
-        val log = d?.arr("log") ?: emptyList()
-        items(log.size.coerceAtMost(12)) { k ->
-            val e = log[k]
-            val t = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(e.optLong("at")))
-            val txt = when {
-                e.has("info") -> e.optString("info")
-                e.optBoolean("ok") -> "Grabbed ${e.optInt("value")} points · ${e.optString("why")}" + (if (e.has("ms")) " · ${e.optInt("ms")} ms" else "")
-                e.optBoolean("missed") -> "Missed · ${e.optString("why")}"
-                else -> "Failed · ${e.optString("msg").ifBlank { e.optString("why") }}"
-            }
-            Seg(k, log.size.coerceAtMost(12)) { TitleSub(txt, t) }
         }
     }
 }

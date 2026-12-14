@@ -169,7 +169,7 @@ async function conversations(email) {
   const a = pick(email ? [email] : 'all'); if (!a) throw new Error('That account is not logged in.');
   await Promise.race([feedAdvance(a), new Promise((r) => setTimeout(r, 30000))]).catch(() => {});
   const f = feeds.get(a.email); const out = [];
-  if (f) f.by.forEach((arr, id) => { const m = arr[arr.length - 1]; out.push({ id, at: Number(m.created_at || 0), text: String(m.title || '').slice(0, 80), sub: String(m.subtitle || ''), n: arr.length }); });
+  if (f) f.by.forEach((arr, id) => { const m = arr[arr.length - 1]; out.push({ id, at: Number(m.created_at || 0), text: String(m.title || '').slice(0, 80), sub: String(m.subtitle || ''), url: String(m.click_url || ''), n: arr.length }); });
   out.sort((x, y) => y.at - x.at);
   // Private chats are named sc_<their id>_<your id>: show the other person's name and picture.
   for (const c of out.slice(0, 40)) {

@@ -763,6 +763,7 @@ const server = http.createServer(async (req, res) => {
       const f = require('./feeder');
       return json(res, 200, req.method === 'POST' ? f.setConfig(await readBody(req)) : f.status());
     }
+    if (url.pathname === '/api/grabber/reset' && req.method === 'POST') { require('./grabber').resetStats(); return json(res, 200, { ok: true }); }
     if (url.pathname === '/api/grabber/groups' && req.method === 'GET') {
       const st = require('./grabber').status(); const gp2 = require('./groups');
       const who = (st.accounts || []).slice(0, 4); const seen = new Map();
