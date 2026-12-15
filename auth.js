@@ -34,7 +34,7 @@ function users() {
 const saveUsers = (u) => { const d = read(); d.users = u; delete d.user; write(d); };
 const hasUser = () => Object.keys(users()).length > 0;
 const isAdmin = (id) => Boolean(id) && (users()[id] || {}).role === 'admin';
-const list = () => Object.entries(users()).map(([id, u]) => ({ id, role: u.role || 'user' })).sort((a, b) => (a.role === 'admin' ? -1 : 1) - (b.role === 'admin' ? -1 : 1) || a.id.localeCompare(b.id));
+const list = () => Object.entries(users()).map(([id, u]) => ({ id, role: u.role || 'user', perms: Array.isArray(u.perms) ? u.perms : null })).sort((a, b) => (a.role === 'admin' ? -1 : 1) - (b.role === 'admin' ? -1 : 1) || a.id.localeCompare(b.id));
 
 // Pull every user from MongoDB into the local cache. Returns false if the database cannot be reached.
 async function sync() {
@@ -43,7 +43,7 @@ async function sync() {
     const docs = await c.find({}).sort({ createdAt: 1 }).toArray();
     if (docs.length && !docs.some((u) => u.role === 'admin')) { docs[0].role = 'admin'; await c.updateOne({ id: docs[0].id }, { $set: { role: 'admin' } }); }
     const m = {};
-    for (const u of docs) m[u.id] = { salt: u.salt, hash: u.hash, role: u.role || 'user' };
+    for (const u of docs) m[u.id] = { salt: u.salt, hash: u.hash, role: u.role || 'user', ...(Array.isArray(u.perms) ? { perms: u.perms } : {}) };
     if (docs.length) saveUsers(m);
     // One cookie secret for every computer and the website, so a sign-in works wherever the app answers.
     const cfgc = (await license.db()).collection('mobi_config');
@@ -102,6 +102,28 @@ async function removeUser(id, me) {
   if (!users()[id]) throw new Error('No such user.');
   if (id === me || users()[id].role === 'admin') throw new Error('The admin cannot be removed.');
   await (await col()).deleteOne({ id });
+  await sync();
+}
+
+
+/* ---- what each person may use. No list saved = everything (older users keep working); the admin always has everything. ---- */
+const FEATURES = ['views', 'likes', 'follow', 'moments', 'chats', 'grabber', 'accounts', 'create', 'proxies'];
+// path prefix -> feature (the first match wins, so the longer prefixes go first)
+const AREAS = [
+  ['/api/people/notices', 'chats'], ['/api/accounts/create', 'create'], ['/api/accounts', 'accounts'], ['/api/groups', 'chats'], ['/api/social', 'follow'],
+  ['/api/likes', 'likes'], ['/api/grabber', 'grabber'], ['/api/proxy', 'proxies'], ['/api/people', 'moments'],
+  ['/api/start', 'views'], ['/api/stop', 'views'], ['/api/status', 'views'], ['/api/history', 'views'], ['/api/search', 'views'], ['/api/detail', 'views'],
+];
+const featureOf = (p) => { const hit = AREAS.find(([pre]) => p === pre || p.startsWith(pre + '/')); return hit ? hit[1] : ''; };
+const permsOf = (id) => { const u = users()[id]; return u && u.role !== 'admin' && Array.isArray(u.perms) ? u.perms : null; };
+const can = (id, feature) => { if (!feature || isAdmin(id)) return true; const p = permsOf(id); return !p || p.includes(feature); };
+async function setPerms(id, perms) {
+  id = norm(id);
+  await sync();
+  if (!users()[id]) throw new Error('No such user.');
+  if (users()[id].role === 'admin') throw new Error('The admin always has full access.');
+  const clean = [...new Set((Array.isArray(perms) ? perms : []).map(String).filter((x) => FEATURES.includes(x)))];
+  await (await col()).updateOne({ id }, { $set: { perms: clean, updatedAt: new Date() } });
   await sync();
 }
 
@@ -173,4 +195,4 @@ async function changePassword(id, current, next) {
 // True when this ID and password match a user.
 function check(id, password) { const u = users()[norm(id)]; return Boolean(u && safeEq(hashPw(String(password), u.salt), u.hash)); }
 
-module.exports = { check, saveLicenseKey, restoreLicense, hasUser, ensureLoaded, setup, login, who, clearCookie, changePassword, isLocal, isAdmin, list, createUser, renameUser, setUserPassword, removeUser, cookieFor, sync };
+module.exports = { check, saveLicenseKey, restoreLicense, hasUser, ensureLoaded, setup, login, who, clearCookie, changePassword, isLocal, isAdmin, list, createUser, renameUser, setUserPassword, removeUser, cookieFor, sync, setPerms, permsOf, can, featureOf, FEATURES };

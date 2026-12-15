@@ -86,7 +86,8 @@ async function waitOtp(alias, { timeout = 120 } = {}) {
   if (!c.email || !c.password) throw new Error('Gmail is not set up.');
   const s = await connect(c.email, c.password);
   try {
-    const uids = async () => ((await s.cmd('UID SEARCH TO ' + s.q(alias))).match(/\* SEARCH([\d ]*)/) || [, ''])[1].trim().split(/\s+/).filter(Boolean).map(Number);
+    // An open IMAP session only sees mail that arrived before it connected until it is poked, so refresh first.
+    const uids = async () => (await s.cmd('NOOP'), ((await s.cmd('UID SEARCH TO ' + s.q(alias))).match(/\* SEARCH([\d ]*)/) || [, ''])[1].trim().split(/\s+/).filter(Boolean).map(Number));
     const before = Math.max(0, ...(await uids()));
     const end = Date.now() + timeout * 1000;
     while (Date.now() < end) {

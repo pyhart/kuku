@@ -351,7 +351,7 @@ fun MeScreen(back: (() -> Unit)?, openList: (String) -> Unit = {}, go: (String) 
             item { IconRow(4, 5, Icons.Rounded.Logout, "Log out of the main account", tint = MaterialTheme.colorScheme.error) { outAsk = true } }
         } else item { IconRow(0, 1, Icons.Rounded.Login, "Log in a main account") { loginDlg = true } }
     } else {
-    Screen("Mine", back, profile = false, actions = { IconButton({ go("chats") }) { Icon(Icons.Rounded.MailOutline, "Messages") }; IconButton({ go("settings") }) { Icon(Icons.Rounded.Settings, "Settings") } }) {
+    Screen("Mine", back, profile = false, actions = { if (Access.can("chats")) IconButton({ go("chats") }) { Icon(Icons.Rounded.Forum, "Messages") }; IconButton({ go("settings") }) { Icon(Icons.Rounded.Settings, "Settings") } }) {
         item {
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).clickable { if (sIn) go("profile") }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Avatar(Me.avatar, Me.name.ifBlank { Me.email }.ifBlank { "?" }, 64.dp)
@@ -373,14 +373,16 @@ fun MeScreen(back: (() -> Unit)?, openList: (String) -> Unit = {}, go: (String) 
             }
             Spacer(Modifier.height(8.dp))
         }
-        item { IconRow(0, 8, Icons.Rounded.SwapHoriz, "Switch account") { switchOpen = true } }
-        item { IconRow(1, 8, Icons.Rounded.MailOutline, "Messages and groups") { go("chats") } }
-        item { IconRow(2, 8, Icons.Rounded.Bookmarks, "Library") { go("library") } }
-        item { IconRow(3, 8, Icons.Rounded.PersonAdd, "Following") { openList("follows") } }
-        item { IconRow(4, 8, Icons.Rounded.Group, "Followers") { openList("followers") } }
-        item { IconRow(5, 8, Icons.Rounded.Favorite, "Favourites") { go("favs") } }
-        item { IconRow(6, 8, Icons.Rounded.Search, "Search") { go("search") } }
-        item { IconRow(7, 8, Icons.Rounded.History, "History") { go("history") } }
+        cardGrid(listOfNotNull(
+            CardItem(Icons.Rounded.SwapHoriz, "Switch account") { switchOpen = true },
+            if (Access.can("chats")) CardItem(Icons.Rounded.Forum, "Messages", "Chats and groups") { go("chats") } else null,
+            CardItem(Icons.Rounded.Bookmarks, "Library") { go("library") },
+            CardItem(Icons.Rounded.PersonAdd, "Following") { openList("follows") },
+            CardItem(Icons.Rounded.Group, "Followers") { openList("followers") },
+            CardItem(Icons.Rounded.Favorite, "Favourites") { go("favs") },
+            if (Access.can("views")) CardItem(Icons.Rounded.Search, "Search") { go("search") } else null,
+            if (Access.can("views")) CardItem(Icons.Rounded.History, "History") { go("history") } else null,
+        ))
         if (!sIn) item { IconRow(0, 1, Icons.Rounded.Login, "Sign in") { sessDlg = true } }
     }
     }

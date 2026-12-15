@@ -90,7 +90,7 @@ fun BooksScreen(open: (String, String) -> Unit, favs: () -> Unit, comment: () ->
     val ls by rememberPoll("/api/likes/status", 1000)
     val book = remember { BookSearch() }
     var people by remember { mutableStateOf(false) }
-    var action by remember { mutableStateOf("views") }
+    var action by remember { mutableStateOf(if (Access.can("views")) "views" else "likes") }
     var views by remember { mutableStateOf(Prefs.defViews) }
     var procs by remember { mutableStateOf(Prefs.defProcs) }
     var first by remember { mutableStateOf(false) }
@@ -118,7 +118,7 @@ fun BooksScreen(open: (String, String) -> Unit, favs: () -> Unit, comment: () ->
             item { PickedBook(p) { book.picked = null; recent = Recent.list() } }
             item {
                 Spacer(Modifier.height(8.dp))
-                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                if (Access.can("views") && Access.can("likes")) SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                     SegmentedButton(action == "views", { action = "views" }, SegmentedButtonDefaults.itemShape(0, 2)) { Text("Views") }
                     SegmentedButton(action == "likes", { action = "likes" }, SegmentedButtonDefaults.itemShape(1, 2)) { Text("Likes") }
                 }

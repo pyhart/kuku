@@ -64,6 +64,12 @@ fun Root() {
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route ?: "dashboard"
     LaunchedEffect(Unit) { Prefs.sync(); Me.refresh() }
+    LaunchedEffect(Unit) { Access.refresh() }
+    val visibleTabs = tabs.filter { when (it.route) { "dashboard" -> Access.can("views") || Access.can("likes"); "feed" -> Access.can("moments"); "accounts" -> Access.can("accounts"); else -> true } }
+    // A tab the admin switched off is never shown; if you are standing on one, move to the first tab you may use.
+    LaunchedEffect(Access.perms, Access.admin) {
+        if (tabs.any { it.route == route } && visibleTabs.none { it.route == route }) nav.navigate(visibleTabs.first().route) { popUpTo(0) }
+    }
     LaunchedEffect(Me.signedIn) {
         // Claim the daily coupons once a day on its own.
         if (Me.signedIn) {
@@ -73,13 +79,13 @@ fun Root() {
     }
     UpdatePrompt()
     ViewerHost()
-    val isTab = tabs.any { it.route == route } && !ChatState.open
+    val isTab = visibleTabs.any { it.route == route } && !ChatState.open
     CompositionLocalProvider(LocalOpenProfile provides { nav.navigate("me") }) {
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
-            AnimatedVisibility(isTab, enter = slideInVertically(tween(260)) { it } + fadeIn(tween(220)), exit = slideOutVertically(tween(200)) { it } + fadeOut(tween(160))) { Column { Box(Modifier.fillMaxWidth().height(0.6.dp).background(MaterialTheme.colorScheme.outlineVariant)); NavigationBar(containerColor = MaterialTheme.colorScheme.background) {
-                tabs.forEach { t ->
+            AnimatedVisibility(isTab, enter = slideInVertically(tween(260)) { it } + fadeIn(tween(220)), exit = slideOutVertically(tween(200)) { it } + fadeOut(tween(160))) { Column { Box(Modifier.fillMaxWidth().height(0.6.dp).background(MaterialTheme.colorScheme.outlineVariant)); NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.82f)) {
+                visibleTabs.forEach { t ->
                     NavigationBarItem(
                         selected = route == t.route, label = { Text(t.label, maxLines = 1, style = MaterialTheme.typography.labelSmall) },
                         icon = { Icon(t.icon, t.label) },

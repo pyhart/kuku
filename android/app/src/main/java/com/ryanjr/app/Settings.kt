@@ -7,6 +7,14 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
@@ -51,33 +59,49 @@ private fun LazyListScope.gap() = item { Spacer(Modifier.height(16.dp)) }
 
 private val menu = listOf(
     Triple("grabber", "Grabber", Icons.Rounded.Inventory2),
-    Triple("look", "Appearance and behaviour", Icons.Rounded.Palette),
+    Triple("follow", "Follow", Icons.Rounded.PersonAdd),
+    Triple("procs", "Processes", Icons.Rounded.HourglassTop),
+    Triple("newacct", "New accounts", Icons.Rounded.AddCircle),
+    Triple("kuku", "Temp mail account", Icons.Rounded.MarkEmailRead),
+    Triple("gmail", "Gmail for new accounts", Icons.Rounded.AlternateEmail),
+    Triple("proxies", "Proxies", Icons.Rounded.VpnLock),
+    Triple("workers", "Export and import", Icons.Rounded.SwapVert),
+    Triple("look", "Appearance", Icons.Rounded.ColorLens),
     Triple("storylang", "Story language", Icons.Rounded.Language),
     Triple("bonus", "Bonus regions", Icons.Rounded.Public),
-    Triple("procs", "Processes", Icons.Rounded.Sync),
     Triple("speed", "Performance", Icons.Rounded.Speed),
-    Triple("follow", "Follow", Icons.Rounded.PersonAdd),
-    Triple("proxies", "Proxies", Icons.Rounded.VpnLock),
     Triple("update", "Update", Icons.Rounded.SystemUpdate),
     Triple("license", "License", Icons.Rounded.Key),
-    Triple("newacct", "New accounts", Icons.Rounded.PersonAdd),
-    Triple("kuku", "Mailbox account (kuku)", Icons.Rounded.Mail),
-    Triple("gmail", "Gmail for new accounts", Icons.Rounded.AlternateEmail),
     Triple("login", "App login", Icons.Rounded.Lock),
-    Triple("logs", "Logs", Icons.Rounded.Article),
-    Triple("workers", "Export and import", Icons.Rounded.SwapVert),
     Triple("users", "Users", Icons.Rounded.SupervisedUserCircle),
+    Triple("logs", "Logs", Icons.Rounded.Article),
+)
+
+/** The menu in four groups; the owner-only entries stay hidden for everyone else. */
+private val menuGroups = listOf(
+    "Tools" to listOf("grabber", "follow", "procs"),
+    "Accounts" to listOf("newacct", "kuku", "gmail", "proxies", "workers"),
+    "App" to listOf("look", "storylang", "bonus", "speed", "update"),
+    "Access" to listOf("license", "login", "users", "logs"),
 )
 
 @Composable
 fun SettingsScreen(open: (String) -> Unit, me: () -> Unit, back: (() -> Unit)? = null) {
-    var admin by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { try { admin = Api.get("/api/auth/state").optBoolean("admin") } catch (_: ApiError) {} }
-    val rows = menu.filter { admin || it.first !in listOf("logs", "workers", "users", "gmail") }
+    LaunchedEffect(Unit) { Access.refresh() }
+    val needs = mapOf("grabber" to "grabber", "follow" to "follow", "newacct" to "create", "proxies" to "proxies")
+    val ownerOnly = listOf("logs", "workers", "users", "gmail")
+    var idx = 0
     Screen("Settings", back) {
         item { IconRow(0, 1, Icons.Rounded.AccountCircle, "Profile", Api.user, onClick = me) }
-        gap()
-        items(rows.size) { i -> val r = rows[i]; IconRow(i, rows.size, r.third, r.second) { open(r.first) } }
+        item { Spacer(Modifier.height(6.dp)) }
+        menuGroups.forEach { (title, keys) ->
+            val rows = menu.filter { it.first in keys && (Access.admin || it.first !in ownerOnly) && (needs[it.first]?.let { f -> Access.can(f) } ?: true) }
+            if (rows.isNotEmpty()) {
+                item("t_$title") { SectionTitle(title) }
+                cardGrid(rows.map { r -> CardItem(r.third, r.second) { open(r.first) } }, idx)
+                idx += rows.size
+            }
+        }
     }
 }
 
@@ -108,12 +132,31 @@ fun SettingsPage(id: String, back: () -> Unit) {
 fun LookPage(back: () -> Unit) {
     val scope = rememberCoroutineScope()
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
-    Screen("Appearance and behaviour", back) {
+    Screen("Appearance", back) {
         item {
-            Text("Theme", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(4.dp))
+            Text("Mode", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(4.dp))
             val o = listOf("auto" to "Auto", "light" to "Light", "dark" to "Dark")
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                 o.forEachIndexed { i, (k, l) -> SegmentedButton(Prefs.theme == k, { Prefs.theme = k; Prefs.save(scope) }, SegmentedButtonDefaults.itemShape(i, o.size)) { Text(l) } }
+            }
+        }
+        gap()
+        item {
+            Text("Colour", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(4.dp))
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Palettes.forEach { p ->
+                    val sel = Prefs.palette == p.id
+                    val ring by animateFloatAsState(if (sel) 1f else 0f, label = "ring")
+                    Column(Modifier.clickable(indication = null, interactionSource = remember { MutableInteractionSource() }) { Prefs.palette = p.id; Prefs.save(scope) }, horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(
+                            Modifier.size(54.dp).clip(CircleShape).background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(p.light, p.dark)))
+                                .border((0.8f + 2.4f * ring).dp, if (sel) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outlineVariant, CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) { if (sel) Icon(Icons.Rounded.Check, null, tint = androidx.compose.ui.graphics.Color.White) }
+                        Spacer(Modifier.height(4.dp))
+                        Text(p.label, style = MaterialTheme.typography.labelMedium, color = if (sel) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
             }
         }
         gap()
@@ -490,6 +533,7 @@ fun UsersPage(back: () -> Unit) {
     var newPw by remember { mutableStateOf("") }
     var msg by remember { mutableStateOf("") }
     var dlg by remember { mutableStateOf<Pair<String, JSONObject>?>(null) }
+    var editing by remember { mutableStateOf<JSONObject?>(null) }
     fun load() = scope.launch { try { users = Api.get("/api/users").arr("users") } catch (_: ApiError) {} }
     LaunchedEffect(Unit) { load() }
     dlg?.let { (act, u) ->
@@ -510,11 +554,15 @@ fun UsersPage(back: () -> Unit) {
                 }) { Text("OK") }
             })
     }
+    editing?.let { u -> AccessSheet(u, { editing = null }) { editing = null; load() } }
     Screen("Users", back) {
         items(users.size) { i ->
             val u = users[i]
+            val isAdmin = u.optString("role") == "admin"
+            val pj = u.optJSONArray("perms")
             Seg(i, users.size) {
-                TitleSub(u.optString("id"), if (u.optString("role") == "admin") "admin" else "")
+                TitleSub(u.optString("id"), if (isAdmin) "Admin, full access" else if (pj == null) "Full access" else "${pj.length()} of ${Features.size} areas")
+                if (!isAdmin) IconButton({ editing = u }, Modifier.size(34.dp)) { Icon(Icons.Rounded.AdminPanelSettings, "Access", Modifier.size(20.dp)) }
                 IconButton({ dlg = "rename" to u }, Modifier.size(34.dp)) { Icon(Icons.Rounded.Edit, "Change ID", Modifier.size(20.dp)) }
                 IconButton({ dlg = "password" to u }, Modifier.size(34.dp)) { Icon(Icons.Rounded.Key, "Password", Modifier.size(20.dp)) }
                 if (u.optString("role") != "admin") IconButton({ dlg = "remove" to u }, Modifier.size(34.dp)) { Icon(Icons.Rounded.DeleteOutline, "Remove", Modifier.size(20.dp)) }
@@ -892,6 +940,42 @@ fun BonusRegionsPage(back: () -> Unit) {
                 }
             }, Modifier.fillMaxWidth(), enabled = !busy) { Text(if (busy) "Claiming" else "Claim now") }
             if (result.isNotBlank()) { Spacer(Modifier.height(10.dp)); Text(result, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        }
+    }
+}
+
+/** The admin picks which areas one person can see and use. Switched off areas disappear for them and the server refuses them too. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AccessSheet(u: JSONObject, close: () -> Unit, saved: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
+    val pj = u.optJSONArray("perms")
+    var on by remember { mutableStateOf(if (pj == null) Features.map { it.key }.toSet() else (0 until pj.length()).map { pj.getString(it) }.toSet()) }
+    var busy by remember { mutableStateOf(false) }
+    ModalBottomSheet(close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.fillMaxHeight(0.9f).padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+            Text("Access for ${u.optString("id")}", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 4.dp, bottom = 4.dp))
+            Text("Switched off areas are hidden and cannot be used.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp, bottom = 10.dp))
+            androidx.compose.foundation.lazy.LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                items(Features.size) { i ->
+                    val f = Features[i]
+                    Seg(i, Features.size) {
+                        Icon(f.icon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant); Spacer(Modifier.width(14.dp))
+                        TitleSub(f.label, f.sub)
+                        Switch(f.key in on, { v -> on = if (v) on + f.key else on - f.key })
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton({ on = Features.map { it.key }.toSet() }, Modifier.weight(1f)) { Text("All") }
+                OutlinedButton({ on = emptySet() }, Modifier.weight(1f)) { Text("None") }
+                Button({
+                    busy = true
+                    scope.launch { try { Api.post("/api/users/perms", obj("id" to u.optString("id"), "perms" to org.json.JSONArray(on.toList()))); saved() } catch (e: ApiError) { toast(ctx, e.message ?: "Not saved") }; busy = false }
+                }, Modifier.weight(1.4f), enabled = !busy) { Text(if (busy) "Saving" else "Save") }
+            }
         }
     }
 }

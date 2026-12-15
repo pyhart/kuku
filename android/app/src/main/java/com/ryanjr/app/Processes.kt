@@ -1,6 +1,15 @@
 package com.ryanjr.app
 
 import androidx.compose.animation.*
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material.icons.Icons
@@ -38,22 +47,60 @@ fun rememberProcs(ms: Long = 1500): State<List<Proc>> = produceState(emptyList<P
     }
 }
 
-/** A small round button above the tab bar that shows only while something runs. Tap it to see the running jobs. */
+/** The ghost above the tab bar while something runs. Tap: the running jobs. Hold and drag: a cross appears, drop it there to hide the ghost until the next run. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BoxScope.ProcessBubble(bottom: androidx.compose.ui.unit.Dp) {
     val all by rememberProcs()
     val running = all.filter { it.running }
     var open by remember { mutableStateOf(false) }
+    var hidden by remember { mutableStateOf(false) }
+    var dragging by remember { mutableStateOf(false) }
+    var dx by remember { mutableFloatStateOf(0f) }
+    var dy by remember { mutableFloatStateOf(0f) }
     val scope = rememberCoroutineScope()
-    AnimatedVisibility(running.isNotEmpty(), Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = bottom + 12.dp), enter = scaleIn() + fadeIn(), exit = scaleOut() + fadeOut()) {
-        BadgedBox(badge = { Badge { Text("${running.size}") } }) {
-            SmallFloatingActionButton({ open = true }, containerColor = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer) {
-                CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.5.dp)
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
+    // The ghost sits 38dp from the right edge and the cross sits in the middle of the same row.
+    val tx = with(density) { (screenW / 2f - (screenW - 38f)).dp.toPx() }
+    val reach = with(density) { 64.dp.toPx() }
+    val over = dragging && Math.hypot((dx - tx).toDouble(), dy.toDouble()) < reach
+    val ox by animateFloatAsState(if (dragging || hidden) dx else 0f, if (dragging) snap() else spring(stiffness = Spring.StiffnessMediumLow), label = "gx")
+    val oy by animateFloatAsState(if (dragging || hidden) dy else 0f, if (dragging) snap() else spring(stiffness = Spring.StiffnessMediumLow), label = "gy")
+    val sc by animateFloatAsState(if (over) 0.7f else if (dragging) 1.18f else 1f, spring(stiffness = Spring.StiffnessMedium), label = "gs")
+    AnimatedVisibility(dragging, Modifier.align(Alignment.BottomCenter).padding(bottom = bottom + 6.dp), enter = scaleIn() + fadeIn(), exit = scaleOut() + fadeOut()) {
+        val s by animateFloatAsState(if (over) 1.3f else 1f, spring(stiffness = Spring.StiffnessMedium), label = "cross")
+        Surface(Modifier.size(56.dp).graphicsLayer { scaleX = s; scaleY = s }, shape = CircleShape, color = if (over) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.surfaceContainerHighest, shadowElevation = 6.dp) {
+            Box(contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Close, "Hide", tint = if (over) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onSurfaceVariant) }
+        }
+    }
+    AnimatedVisibility(running.isNotEmpty() && !hidden, Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = bottom + 12.dp), enter = scaleIn() + fadeIn(), exit = scaleOut() + fadeOut()) {
+        Box(
+            Modifier
+                .pointerInput(Unit) { detectTapGestures(onTap = { open = true }) }
+                .pointerInput(Unit) {
+                    detectDragGesturesAfterLongPress(
+                        onDragStart = { dragging = true; dx = 0f; dy = 0f; haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress) },
+                        onDrag = { c, d -> c.consume(); dx += d.x; dy += d.y },
+                        onDragEnd = {
+                            if (Math.hypot((dx - tx).toDouble(), dy.toDouble()) < reach) { dx = tx; dy = 0f; hidden = true }
+                            dragging = false
+                        },
+                        onDragCancel = { dragging = false },
+                    )
+                }
+                .offset { IntOffset(ox.roundToInt(), oy.roundToInt()) }
+                .graphicsLayer { scaleX = sc; scaleY = sc },
+        ) {
+            BadgedBox(badge = { Badge { Text("${running.size}") } }) {
+                Surface(Modifier.size(44.dp), shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer, shadowElevation = 6.dp) {
+                    Box(contentAlignment = Alignment.Center) { GhostIcon(34.dp) }
+                }
             }
         }
     }
-    LaunchedEffect(running.isEmpty()) { if (running.isEmpty()) open = false }
+    LaunchedEffect(running.isEmpty()) { if (running.isEmpty()) { open = false; hidden = false; dragging = false; dx = 0f; dy = 0f } }
     if (open) ModalBottomSheet({ open = false }) {
         Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             running.forEach { p ->

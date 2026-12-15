@@ -628,7 +628,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/auth/state' && req.method === 'GET') {
       await auth.ensureLoaded();
       const me = auth.who(req);
-      return json(res, 200, { setup: !auth.hasUser(), loggedIn: Boolean(me), user: me || '', admin: auth.isAdmin(me), canSetup: auth.isLocal(req), needsDb: !license.hasDatabase() });
+      return json(res, 200, { setup: !auth.hasUser(), loggedIn: Boolean(me), user: me || '', admin: auth.isAdmin(me), canSetup: auth.isLocal(req), needsDb: !license.hasDatabase(), perms: auth.permsOf(me) });
     }
     // First run on a new computer: type the database address once. Only on the computer itself, only if none is set.
     if (url.pathname === '/api/db/connect' && req.method === 'POST') {
@@ -678,6 +678,11 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname.startsWith('/api/') && !auth.who(req)) {
       return json(res, 401, { error: 'Sign in first.', auth: true });
     }
+    if (url.pathname.startsWith('/api/')) {
+      const who0 = auth.who(req), shared = req.method === 'GET' && (url.pathname === '/api/accounts' || url.pathname === '/api/grabber');   // lists the other pages pick accounts from
+      const need = shared ? '' : auth.featureOf(url.pathname);
+      if (need && !auth.can(who0, need)) return json(res, 403, { error: 'You do not have access to this.', denied: true });
+    }
     if (url.pathname === '/api/auth/password' && req.method === 'POST') {
       const b = await readBody(req);
       try { await auth.changePassword(auth.who(req), b.current, b.next); return json(res, 200, { ok: true }); }
@@ -698,6 +703,7 @@ const server = http.createServer(async (req, res) => {
         }
         else if (url.pathname === '/api/users/password') await auth.setUserPassword(b.id, b.password);
         else if (url.pathname === '/api/users/remove') await auth.removeUser(b.id, me);
+        else if (url.pathname === '/api/users/perms') await auth.setPerms(b.id, b.perms);
         else return json(res, 404, { error: 'Not found' });
         return json(res, 200, { ok: true, users: auth.list() });
       } catch (e) { return json(res, 400, { ok: false, error: e.message }); }

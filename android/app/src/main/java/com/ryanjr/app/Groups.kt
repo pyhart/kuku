@@ -1,6 +1,27 @@
 package com.ryanjr.app
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.ui.input.pointer.changedToUp
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Lock
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
@@ -147,6 +168,8 @@ object ChatState { var open by mutableStateOf(false) }
 @Composable
 fun GroupsPage(openProfile: (String, String) -> Unit, back: (() -> Unit)? = null) {
     var chat by remember { mutableStateOf<Triple<String, String, String>?>(null) }
+    // Kept here, not inside the list page, so closing a chat returns to the tab it was opened from (Chats, Groups or Notices).
+    var tab by rememberSaveable { mutableStateOf("chats") }
     var email by remember { mutableStateOf(Api.prefs.getString("grpAcct", "") ?: "") }
     var sync by remember { mutableStateOf(Api.prefs.getBoolean("grpSync", false)) }
     var choices by remember { mutableStateOf(Local.get("choices")?.arr("choices") ?: emptyList()) }
@@ -166,7 +189,7 @@ fun GroupsPage(openProfile: (String, String) -> Unit, back: (() -> Unit)? = null
             BackHandler { chat = null }
             Box(Modifier.fillMaxSize().padding(bottom = LocalBottomInset.current)) { ChatPage(c.first, c.second, c.third, email, choices, { accountSheet = true }, sync) { chat = null } }
         } else {
-            ChatsHome(email, choices, { accountSheet = true }, sync, setSync, plus, { plus = false }, openProfile, back) { id, name, img -> chat = Triple(id, name, img) }
+            ChatsHome(email, choices, { accountSheet = true }, sync, setSync, plus, { plus = false }, openProfile, back, tab, { tab = it }) { id, name, img -> chat = Triple(id, name, img) }
             FloatingActionButton({ plus = true }, Modifier.align(Alignment.BottomEnd).padding(16.dp).padding(bottom = LocalBottomInset.current)) { Icon(Icons.Rounded.Add, "Find and join") }
         }
     }
@@ -196,12 +219,11 @@ fun GroupsPage(openProfile: (String, String) -> Unit, back: (() -> Unit)? = null
 @Composable
 private fun ChatsHome(
     email: String, choices: List<JSONObject>, onSwitch: () -> Unit, sync: Boolean, setSync: (Boolean) -> Unit,
-    plus: Boolean, closePlus: () -> Unit, openProfile: (String, String) -> Unit, back: (() -> Unit)?, open: (String, String, String) -> Unit,
+    plus: Boolean, closePlus: () -> Unit, openProfile: (String, String) -> Unit, back: (() -> Unit)?, tab: String, setTab: (String) -> Unit, open: (String, String, String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
     val key = "groups_$email"
-    var tab by rememberSaveable { mutableStateOf("chats") }
     var notices by remember { mutableStateOf(listOf<JSONObject>()) }
     LaunchedEffect(tab) { if (tab == "notices" && notices.isEmpty()) try { notices = Api.get("/api/people/notices").arr("items") } catch (_: ApiError) {} }
     var data by remember(email) { mutableStateOf(Local.get(key)) }
@@ -275,9 +297,9 @@ private fun ChatsHome(
     }) {
         item {
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                SegmentedButton(tab == "chats", { tab = "chats"; q = "" }, SegmentedButtonDefaults.itemShape(0, 3)) { Text("Chats") }
-                SegmentedButton(tab == "groups", { tab = "groups"; q = "" }, SegmentedButtonDefaults.itemShape(1, 3)) { Text("Groups") }
-                SegmentedButton(tab == "notices", { tab = "notices"; q = "" }, SegmentedButtonDefaults.itemShape(2, 3)) { Text("Notices") }
+                SegmentedButton(tab == "chats", { setTab("chats"); q = "" }, SegmentedButtonDefaults.itemShape(0, 3)) { Text("Chats") }
+                SegmentedButton(tab == "groups", { setTab("groups"); q = "" }, SegmentedButtonDefaults.itemShape(1, 3)) { Text("Groups") }
+                SegmentedButton(tab == "notices", { setTab("notices"); q = "" }, SegmentedButtonDefaults.itemShape(2, 3)) { Text("Notices") }
             }
             Spacer(Modifier.height(10.dp))
             OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth(), singleLine = true, leadingIcon = { Icon(Icons.Rounded.Search, null) }, placeholder = { Text("Search") })
@@ -428,8 +450,15 @@ private fun ChatPage(id: String, name: String, image: String, email: String, cho
         } catch (_: ApiError) {}
     }
     // Quiet loading only while the switch is on (or once, when nothing is saved yet). Each account keeps its own saved copy.
+    // The saved copy shows at once. One quiet refresh on opening; with nothing saved it retries a few times and shows a thin bar meanwhile.
+    var loading by remember(key) { mutableStateOf(false) }
     LaunchedEffect(key, sync) {
-        if (data == null || sync) load()
+        var tries = 0
+        while (true) {
+            loading = true; load(); loading = false; tries++
+            if (data != null || tries >= 4) break
+            delay(2500L * tries)
+        }
         while (sync) { delay(8000); load() }
     }
 
@@ -437,10 +466,13 @@ private fun ChatPage(id: String, name: String, image: String, email: String, cho
     var recording by remember { mutableStateOf(false) }
     var secs by remember { mutableIntStateOf(0) }
     var recorder by remember { mutableStateOf<android.media.MediaRecorder?>(null) }
+    var locked by remember { mutableStateOf(false) }
+    var slideX by remember { mutableFloatStateOf(0f) }
+    var slideY by remember { mutableFloatStateOf(0f) }
     val file = remember { java.io.File(ctx.cacheDir, "voice.m4a") }
     fun stopRecorder(): Boolean {
         val r = recorder ?: return false
-        recorder = null; recording = false
+        recorder = null; recording = false; locked = false; slideX = 0f; slideY = 0f
         return try { r.stop(); r.release(); true } catch (_: Exception) { try { r.release() } catch (_: Exception) {}; false }
     }
     fun startRecorder() {
@@ -459,7 +491,7 @@ private fun ChatPage(id: String, name: String, image: String, email: String, cho
     DisposableEffect(Unit) { onDispose { try { recorder?.release() } catch (_: Exception) {} } }
     fun sendVoice() = scope.launch {
         val len = secs
-        if (!stopRecorder() || len < 1) { toast(ctx, "Too short"); return@launch }
+        if (!stopRecorder() || len < 1) { toast(ctx, "Hold the mic and speak"); file.delete(); return@launch }
         try {
             val bytes = file.readBytes()
             Api.post("/api/groups/voice", obj("id" to id, "email" to email, "dur" to len, "audio" to android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)))
@@ -570,19 +602,74 @@ private fun ChatPage(id: String, name: String, image: String, email: String, cho
                         items(sug.size) { j -> val u = sug[j]; AssistChip(onClick = { text = text.substring(0, tag.range.first) + "@" + u.optString("name") + " " }, label = { Text(u.optString("name"), maxLines = 1) }, leadingIcon = { Avatar(u.optString("image"), u.optString("name"), 20.dp) }) }
                     }
                 }
-                if (recording) Row(Modifier.fillMaxWidth().padding(12.dp, 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton({ stopRecorder(); file.delete() }) { Icon(Icons.Rounded.Close, "Cancel") }
-                    Text("Recording  %d:%02d".format(secs / 60, secs % 60), Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.error)
-                    FilledIconButton({ sendVoice() }) { Icon(Icons.AutoMirrored.Rounded.Send, "Send voice") }
-                } else Row(Modifier.fillMaxWidth().padding(6.dp, 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton({ pick.launch("image/*") }) { Icon(Icons.Rounded.AttachFile, "Picture") }
-                    OutlinedTextField(text, { text = it }, Modifier.weight(1f), singleLine = true, shape = RoundedCornerShape(24.dp), placeholder = { Text("Message") },
-                        colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Color.Transparent, unfocusedBorderColor = Color.Transparent))
+                val dens = androidx.compose.ui.platform.LocalDensity.current
+                val cancelPx = with(dens) { 110.dp.toPx() }
+                val lockPx = with(dens) { 90.dp.toPx() }
+                val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+                // hint that slides with the finger: lift up to lock the recording
+                AnimatedVisibility(recording && !locked, Modifier.align(Alignment.End).padding(end = 12.dp, top = 6.dp), enter = fadeIn() + slideInVertically { it / 2 }, exit = fadeOut() + slideOutVertically { it / 2 }) {
+                    val near = -slideY > lockPx * 0.7f
+                    Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest) {
+                        Column(Modifier.padding(horizontal = 9.dp, vertical = 10.dp).graphicsLayer { translationY = slideY.coerceIn(-lockPx, 0f) * 0.4f }, horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(Icons.Rounded.Lock, null, Modifier.size(18.dp), tint = if (near) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                            Icon(Icons.Rounded.KeyboardArrowUp, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = (1f - (-slideY / lockPx)).coerceIn(0.2f, 1f)))
+                        }
+                    }
+                }
+                Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(6.dp, 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    AnimatedContent(recording, Modifier.weight(1f), transitionSpec = { (fadeIn() + slideInHorizontally { it / 4 }) togetherWith (fadeOut() + slideOutHorizontally { -it / 4 }) }, label = "bar") { rec ->
+                        if (rec) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            if (locked) IconButton({ stopRecorder(); file.delete() }) { Icon(Icons.Rounded.Delete, "Delete voice", tint = MaterialTheme.colorScheme.error) } else Spacer(Modifier.width(14.dp))
+                            val pulse by rememberInfiniteTransition(label = "rec").animateFloat(0.25f, 1f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "dot")
+                            Box(Modifier.size(10.dp).graphicsLayer { alpha = pulse }.background(MaterialTheme.colorScheme.error, androidx.compose.foundation.shape.CircleShape))
+                            Spacer(Modifier.width(8.dp))
+                            Text("%d:%02d".format(secs / 60, secs % 60), style = MaterialTheme.typography.bodyLarge)
+                            Spacer(Modifier.weight(1f))
+                            if (!locked) Text("\u2039  Slide to cancel", Modifier.graphicsLayer { translationX = slideX * 0.5f; alpha = (1f - (-slideX / cancelPx)).coerceIn(0f, 1f) }, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            else Text("Recording", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Spacer(Modifier.width(8.dp))
+                        } else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            IconButton({ pick.launch("image/*") }) { Icon(Icons.Rounded.AttachFile, "Picture") }
+                            OutlinedTextField(text, { text = it }, Modifier.weight(1f), singleLine = true, shape = RoundedCornerShape(24.dp), placeholder = { Text("Message") },
+                                colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Color.Transparent, unfocusedBorderColor = Color.Transparent))
+                        }
+                    }
                     Spacer(Modifier.width(8.dp))
-                    if (text.isBlank()) FilledTonalIconButton({
-                        if (androidx.core.content.ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) startRecorder()
-                        else ask.launch(android.Manifest.permission.RECORD_AUDIO)
-                    }) { Icon(Icons.Rounded.Mic, "Voice message") }
+                    val micScale by animateFloatAsState(if (recording && !locked) 1.5f else 1f, androidx.compose.animation.core.spring(stiffness = androidx.compose.animation.core.Spring.StiffnessMedium), label = "mic")
+                    if (text.isBlank()) {
+                        if (recording && locked) FilledIconButton({ sendVoice() }) { Icon(Icons.AutoMirrored.Rounded.Send, "Send voice") }
+                        else Box(
+                            Modifier.size(48.dp)
+                                .pointerInput(Unit) {
+                                    awaitEachGesture {
+                                        val down = awaitFirstDown()
+                                        if (androidx.core.content.ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                                            ask.launch(android.Manifest.permission.RECORD_AUDIO); waitForUpOrCancellation(); return@awaitEachGesture
+                                        }
+                                        startRecorder()
+                                        if (recorder == null) { waitForUpOrCancellation(); return@awaitEachGesture }
+                                        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                                        var done = false
+                                        while (!done) {
+                                            val ev = awaitPointerEvent()
+                                            val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                            if (ch.changedToUp()) { sendVoice(); done = true }
+                                            else {
+                                                slideX = (ch.position.x - down.position.x).coerceAtMost(0f)
+                                                slideY = (ch.position.y - down.position.y).coerceAtMost(0f)
+                                                ch.consume()
+                                                if (slideX < -cancelPx) { stopRecorder(); file.delete(); haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); waitForUpOrCancellation(); done = true }
+                                                else if (slideY < -lockPx) { locked = true; slideX = 0f; slideY = 0f; haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); waitForUpOrCancellation(); done = true }
+                                            }
+                                        }
+                                        if (!done && recording && !locked) { stopRecorder(); file.delete() }
+                                    }
+                                }
+                                .graphicsLayer { scaleX = micScale; scaleY = micScale }
+                                .background(if (recording) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondaryContainer, androidx.compose.foundation.shape.CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) { Icon(Icons.Rounded.Mic, "Hold to record", tint = if (recording) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onSecondaryContainer) }
+                    }
                     else FilledIconButton({
                         val t = text.trim()
                         val rp = replyTo
@@ -600,6 +687,7 @@ private fun ChatPage(id: String, name: String, image: String, email: String, cho
             } }
         },
     ) { pad ->
+        if (loading && data == null) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = pad.calculateTopPadding()))
         LazyColumn(Modifier.fillMaxSize().padding(top = pad.calculateTopPadding()), state = list, contentPadding = PaddingValues(12.dp, 12.dp, 12.dp, 12.dp + pad.calculateBottomPadding()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             items(msgs.size) { k ->
                 val m = msgs[k]
@@ -617,8 +705,8 @@ private fun ChatPage(id: String, name: String, image: String, email: String, cho
                     var drag by remember { mutableFloatStateOf(0f) }
                     var menu by remember { mutableStateOf(false) }
                     val shift by animateFloatAsState(drag, label = "swipe")
-                    val bubble by animateColorAsState(if (mine) (if (dark) Color(0xFF6B1F26) else Color(0xFFC62828)) else MaterialTheme.colorScheme.surfaceContainerHighest, label = "bubble")
-                    val onBubble = if (mine) (if (dark) Color(0xFFFFE3E3) else Color.White) else MaterialTheme.colorScheme.onSurface
+                    val bubble by animateColorAsState(if (mine) (if (dark) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.primary) else MaterialTheme.colorScheme.surfaceContainerHighest, label = "bubble")
+                    val onBubble = if (mine) (if (dark) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onPrimary) else MaterialTheme.colorScheme.onSurface
                     val accent = if (mine) onBubble else MaterialTheme.colorScheme.primary
                     Box(Modifier.fillMaxWidth()) {
                         if (shift > 24f) Icon(Icons.AutoMirrored.Rounded.Reply, null, Modifier.align(Alignment.CenterStart).padding(start = 6.dp), tint = MaterialTheme.colorScheme.primary)

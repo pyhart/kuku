@@ -31,6 +31,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -48,6 +50,37 @@ import org.json.JSONObject
 /** One thin, soft outline used on every card so edges stay crisp in light and dark. */
 @Composable
 fun Modifier.hairline(shape: androidx.compose.ui.graphics.Shape): Modifier = this.border(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f), shape)
+
+/** Frosted card: a see-through fill that is brighter at the top, with a thin light edge. Content behind it shows softly. */
+@Composable
+fun Modifier.glass(shape: androidx.compose.ui.graphics.Shape): Modifier {
+    val cs = MaterialTheme.colorScheme
+    val dark = cs.background.luminance() < 0.5f
+    val base = cs.surfaceContainerHigh
+    val fill = androidx.compose.ui.graphics.Brush.verticalGradient(listOf(
+        androidx.compose.ui.graphics.lerp(base, androidx.compose.ui.graphics.Color.White, if (dark) 0.07f else 0.4f).copy(alpha = if (dark) 0.66f else 0.84f),
+        base.copy(alpha = if (dark) 0.52f else 0.70f),
+    ))
+    val edge = androidx.compose.ui.graphics.Brush.linearGradient(listOf(
+        androidx.compose.ui.graphics.Color.White.copy(alpha = if (dark) 0.26f else 0.95f),
+        cs.primary.copy(alpha = if (dark) 0.10f else 0.12f),
+        androidx.compose.ui.graphics.Color.White.copy(alpha = if (dark) 0.05f else 0.45f),
+    ))
+    return this.background(fill, shape).border(0.8.dp, edge, shape)
+}
+
+/** The page background: the plain page colour with two soft glows of the accent, so glass has something to catch. */
+@Composable
+fun Modifier.glassBackdrop(): Modifier {
+    val cs = MaterialTheme.colorScheme
+    val dark = cs.background.luminance() < 0.5f
+    val a = cs.primary.copy(alpha = if (dark) 0.20f else 0.15f)
+    val b = cs.tertiary.copy(alpha = if (dark) 0.10f else 0.08f)
+    return this.background(cs.background).drawBehind {
+        drawRect(androidx.compose.ui.graphics.Brush.radialGradient(listOf(a, androidx.compose.ui.graphics.Color.Transparent), center = androidx.compose.ui.geometry.Offset(size.width * 0.1f, size.height * 0.04f), radius = size.width * 0.95f))
+        drawRect(androidx.compose.ui.graphics.Brush.radialGradient(listOf(b, androidx.compose.ui.graphics.Color.Transparent), center = androidx.compose.ui.geometry.Offset(size.width * 0.95f, size.height * 0.92f), radius = size.width * 0.9f))
+    }
+}
 
 /** Cards that dip slightly while pressed, then spring back. */
 @Composable
@@ -76,12 +109,13 @@ fun Screen(
 ) {
     val openProfile = LocalOpenProfile.current
     val inset = LocalBottomInset.current
-    val glass = MaterialTheme.colorScheme.background.copy(alpha = 0.92f)
+    val glass = MaterialTheme.colorScheme.background.copy(alpha = 0.84f)
     val listState = rememberLazyListState()
     val scrolled by remember { derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 4 } }
     val lineAlpha by animateFloatAsState(if (scrolled) 1f else 0f, tween(180), label = "topLine")
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
+        modifier = Modifier.glassBackdrop(),
+        containerColor = androidx.compose.ui.graphics.Color.Transparent,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             CenterAlignedTopAppBar(
@@ -126,13 +160,13 @@ fun Seg(i: Int, n: Int, onClick: (() -> Unit)? = null, content: @Composable RowS
     val top by animateDpAsState(if (i == 0 || pressed) 20.dp else 5.dp, corner, label = "segTop")
     val bottom by animateDpAsState(if (i == n - 1 || pressed) 20.dp else 5.dp, corner, label = "segBottom")
     val shape = RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom)
-    val fill by animateColorAsState(
-        if (pressed && onClick != null) MaterialTheme.colorScheme.surfaceContainerHighest else MaterialTheme.colorScheme.surfaceContainerHigh,
+    val tint by animateColorAsState(
+        if (pressed && onClick != null) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else androidx.compose.ui.graphics.Color.Transparent,
         label = "segFill",
     )
     val haptic = LocalHapticFeedback.current
     Row(
-        Modifier.fillMaxWidth().clip(shape).background(fill).hairline(shape)
+        Modifier.fillMaxWidth().clip(shape).glass(shape).background(tint)
             .then(if (onClick != null) Modifier.clickable(interactionSource = src, indication = null, onClick = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onClick() }) else Modifier)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically, content = content,
@@ -165,8 +199,8 @@ fun Cover(url: String?, w: Dp = 48.dp, h: Dp = 64.dp) {
 @Composable
 fun StatTile(label: String, value: String, modifier: Modifier = Modifier, icon: Int? = null, onClick: (() -> Unit)? = null) {
     Surface(
-        shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        modifier = modifier.hairline(RoundedCornerShape(20.dp)).then(if (onClick != null) Modifier.pressable(RoundedCornerShape(20.dp), onClick) else Modifier),
+        shape = RoundedCornerShape(20.dp), color = androidx.compose.ui.graphics.Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface,
+        modifier = modifier.glass(RoundedCornerShape(20.dp)).then(if (onClick != null) Modifier.pressable(RoundedCornerShape(20.dp), onClick) else Modifier),
     ) {
         val word = value.any { !it.isDigit() && it !in ".,KkMm+-" }
         Column(Modifier.fillMaxWidth().padding(vertical = if (word) 12.dp else 16.dp, horizontal = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {

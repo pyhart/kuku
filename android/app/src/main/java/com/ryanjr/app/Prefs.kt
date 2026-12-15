@@ -11,6 +11,7 @@ import kotlinx.coroutines.launch
 /** Settings: the theme stays on this phone, the rest follows your license like on the website. */
 object Prefs {
     var theme by mutableStateOf("auto")
+    var palette by mutableStateOf("crimson")
     var retries by mutableIntStateOf(4)
     var defViews by mutableStateOf("100")
     var defProcs by mutableStateOf("20")
@@ -19,6 +20,7 @@ object Prefs {
 
     fun init() {
         theme = Api.prefs.getString("theme", "auto") ?: "auto"
+        palette = Api.prefs.getString("palette", "crimson") ?: "crimson"
         retries = Api.prefs.getInt("retries", 4)
         defViews = Api.prefs.getString("defViews", "100") ?: "100"
         defProcs = Api.prefs.getString("defProcs", "20") ?: "20"
@@ -39,7 +41,7 @@ object Prefs {
     }
 
     private fun saveLocal() {
-        Api.prefs.edit().putString("theme", theme).putInt("retries", retries).putString("defViews", defViews)
+        Api.prefs.edit().putString("theme", theme).putString("palette", palette).putInt("retries", retries).putString("defViews", defViews)
             .putString("defProcs", defProcs).putBoolean("notify", notify).putString("followWorker", followWorker).apply()
     }
 
