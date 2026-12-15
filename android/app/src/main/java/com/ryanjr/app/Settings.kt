@@ -60,6 +60,7 @@ private fun LazyListScope.gap() = item { Spacer(Modifier.height(16.dp)) }
 private val menu = listOf(
     Triple("grabber", "Grabber", Icons.Rounded.Inventory2),
     Triple("follow", "Follow", Icons.Rounded.PersonAdd),
+    Triple("agents", "AI accounts", Icons.Rounded.SmartToy),
     Triple("procs", "Processes", Icons.Rounded.HourglassTop),
     Triple("newacct", "New accounts", Icons.Rounded.AddCircle),
     Triple("kuku", "Temp mail account", Icons.Rounded.MarkEmailRead),
@@ -67,6 +68,7 @@ private val menu = listOf(
     Triple("proxies", "Proxies", Icons.Rounded.VpnLock),
     Triple("workers", "Export and import", Icons.Rounded.SwapVert),
     Triple("look", "Appearance", Icons.Rounded.ColorLens),
+    Triple("notify", "Notifications", Icons.Rounded.Notifications),
     Triple("storylang", "Story language", Icons.Rounded.Language),
     Triple("bonus", "Bonus regions", Icons.Rounded.Public),
     Triple("speed", "Performance", Icons.Rounded.Speed),
@@ -79,9 +81,9 @@ private val menu = listOf(
 
 /** The menu in four groups; the owner-only entries stay hidden for everyone else. */
 private val menuGroups = listOf(
-    "Tools" to listOf("grabber", "follow", "procs"),
+    "Tools" to listOf("grabber", "follow", "agents", "procs"),
     "Accounts" to listOf("newacct", "kuku", "gmail", "proxies", "workers"),
-    "App" to listOf("look", "storylang", "bonus", "speed", "update"),
+    "App" to listOf("look", "notify", "storylang", "bonus", "speed", "update"),
     "Access" to listOf("license", "login", "users", "logs"),
 )
 
@@ -109,12 +111,14 @@ fun SettingsScreen(open: (String) -> Unit, me: () -> Unit, back: (() -> Unit)? =
 fun SettingsPage(id: String, back: () -> Unit) {
     when (id) {
         "look" -> LookPage(back)
+        "notify" -> NotifyPage(back)
         "storylang" -> StoryLanguagePage(back)
         "bonus" -> BonusRegionsPage(back)
         "procs" -> ProcessesPage(back)
         "speed" -> SpeedPage(back)
         "grabber" -> GrabberPage(back)
         "follow" -> FollowSettingsPage(back)
+        "agents" -> AgentsPage(back)
         "proxies" -> ProxiesPage(back)
         "license" -> LicensePage(back)
         "update" -> UpdatePage(back)
@@ -160,8 +164,34 @@ fun LookPage(back: () -> Unit) {
             }
         }
         gap()
+        item { BgEditor("Background", Backdrops.app) }
+        gap()
+        item { BgEditor("Chats and groups", Backdrops.chat) }
+    }
+}
+
+@Composable
+fun NotifyPage(back: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    var bg by remember { mutableStateOf(ChatNotify.isEnabled()) }
+    Screen("Notifications", back) {
+        item { SectionTitle("Messages") }
         item {
-            SwitchRow(0, 1, "Notify when finished", Prefs.notify) {
+            SwitchRow(0, 1, "Background notifications", bg) {
+                bg = it; ChatNotify.setEnabled(ctx, it)
+                if (it && android.os.Build.VERSION.SDK_INT >= 33) ask.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+        item { Text(if (bg) "Checks for new messages about every 15 minutes. No always-on service, so it is easy on the battery." else "Off. Turn on to be told about new messages while the app is closed.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 6.dp, top = 2.dp, bottom = 4.dp)) }
+        if (bg) item { SwitchRow(0, 2, "Private messages", ChatPrefs.dmNotify) { ChatPrefs.dmNotify = it; ChatPrefs.saveNotify() } }
+        if (bg) item { SwitchRow(1, 2, "Group messages", ChatPrefs.groupNotify) { ChatPrefs.groupNotify = it; ChatPrefs.saveNotify() } }
+        item { Text("Mute a single chat by holding it in the list.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 6.dp, top = 6.dp)) }
+        gap()
+        item { SectionTitle("Work") }
+        item {
+            SwitchRow(0, 1, "Notify when a job finishes", Prefs.notify) {
                 Prefs.notify = it; Prefs.save(scope)
                 if (it && android.os.Build.VERSION.SDK_INT >= 33) ask.launch(android.Manifest.permission.POST_NOTIFICATIONS)
             }
@@ -614,6 +644,20 @@ fun FollowSettingsPage(back: () -> Unit) {
     }
 }
 
+private val LANG_DISPLAY = mapOf(
+    "en" to "English", "id" to "Indonesian", "es" to "Spanish", "pt" to "Portuguese", "fr" to "French",
+    "de" to "German", "th" to "Thai", "vi" to "Vietnamese", "ar" to "Arabic", "cn" to "Chinese",
+    "hant" to "Chinese (TW)", "hi" to "Hindi", "ru" to "Russian", "ja" to "Japanese", "ko" to "Korean",
+    "it" to "Italian", "nl" to "Dutch", "fa" to "Persian", "bn" to "Bengali", "tr" to "Turkish", "ms" to "Malay",
+)
+// The grabber learns which code each server number is (from the group rankings). Until it has,
+// we show the number, so nothing is ever mislabelled by a guess.
+private fun serverName(st: JSONObject?, num: Int): String {
+    val code = st?.optJSONObject("langNames")?.optString(num.toString()).orEmpty()
+    val name = LANG_DISPLAY[code]
+    return if (name != null) "$name (server $num)" else "Server $num"
+}
+
 @Composable
 fun GrabberPage(back: () -> Unit) {
     val scope = rememberCoroutineScope()
@@ -691,23 +735,41 @@ fun GrabberPage(back: () -> Unit) {
     }
     if (onlyOpen) {
         val only = d?.strs("only") ?: emptyList()
+        var srv by remember { mutableStateOf("") }          // "" = the grabbing accounts' own server
+        var srvGroups by remember { mutableStateOf(groups) }
+        var srvBusy by remember { mutableStateOf(false) }
+        LaunchedEffect(srv) {
+            if (srv.isBlank()) { srvGroups = groups; return@LaunchedEffect }
+            srvBusy = true; srvGroups = emptyList()
+            try { srvGroups = Api.get("/api/grabber/groups?lang=$srv").arr("items") } catch (_: ApiError) {}
+            srvBusy = false
+        }
+        val servers = listOf("" to "My server", "en" to "English", "id" to "Indonesian", "es" to "Spanish", "pt" to "Portuguese", "fr" to "French", "de" to "German", "th" to "Thai", "vi" to "Vietnamese", "ar" to "Arabic")
         AlertDialog(
             onDismissRequest = { onlyOpen = false },
             confirmButton = { TextButton({ onlyOpen = false }) { Text("Done") } },
             title = { Text("Chosen groups") },
             text = {
                 Column {
+                    androidx.compose.foundation.lazy.LazyRow(Modifier.fillMaxWidth().padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(servers.size) { i -> FilterChip(srv == servers[i].first, { srv = servers[i].first; onlyQ = "" }, { Text(servers[i].second, maxLines = 1) }) }
+                    }
                     OutlinedTextField(onlyQ, { onlyQ = it }, Modifier.fillMaxWidth(), singleLine = true, leadingIcon = { Icon(Icons.Rounded.Search, null) }, placeholder = { Text("Search") })
                     Spacer(Modifier.height(8.dp))
-                    androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 380.dp)) {
-                        val rows = groups.filter { onlyQ.isBlank() || it.optString("name").contains(onlyQ.trim(), true) }
+                    if (srvBusy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(bottom = 6.dp))
+                    androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 360.dp)) {
+                        // groups already chosen but not in this server's list still show, so you can turn them off
+                        val base = srvGroups.filter { onlyQ.isBlank() || it.optString("name").contains(onlyQ.trim(), true) }
+                        val extra = only.filter { id -> base.none { it.optString("id") == id } }.map { obj("id" to it, "name" to it, "joined" to false) }
+                        val rows = (if (srv.isBlank() && onlyQ.isBlank()) extra else emptyList()) + base
                         items(rows.size) { k ->
                             val gr = rows[k]; val id = gr.optString("id"); val on = id in only
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) { Text(gr.optString("name"), maxLines = 2, style = MaterialTheme.typography.bodyMedium); if (!gr.optBoolean("joined", true)) Text("Not joined", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                                Column(Modifier.weight(1f)) { Text(gr.optString("name"), maxLines = 2, style = MaterialTheme.typography.bodyMedium); if (!gr.optBoolean("joined", true)) Text("Not joined · lookout will join it", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                                 Switch(on, { v -> saveScope("only", if (v) only + id else only - id) })
                             }
                         }
+                        if (rows.isEmpty() && !srvBusy) item { Text("No groups found on this server.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(8.dp)) }
                     }
                 }
             }
@@ -783,7 +845,7 @@ fun GrabberPage(back: () -> Unit) {
             items(codes.size) { k ->
                 val c = codes[k]; val o = by?.optJSONObject(c.toString())
                 Seg(k + 1, codes.size + 1, { saveLang(c) }) {
-                    TitleSub("Server $c", if (o != null) "${o.optInt("boxes")} boxes · ${o.optInt("points")} points · ${o.optInt("missed")} missed" else "")
+                    TitleSub(serverName(st, c), if (o != null) "${o.optInt("boxes")} boxes · ${o.optInt("points")} points · ${o.optInt("missed")} missed" else "")
                     if (cur == c) Icon(Icons.Rounded.Check, null)
                 }
             }
@@ -841,7 +903,7 @@ fun GrabberPage(back: () -> Unit) {
             Spacer(Modifier.height(8.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton({ skipOpen = true }, Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Skip · ${skip.size}", maxLines = 1) }
-                OutlinedButton({ langOpen = true }, Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 8.dp)) { Text(if ((d?.optInt("lang") ?: 0) > 0) "Server ${d?.optInt("lang")}" else "Any server", maxLines = 1) }
+                OutlinedButton({ langOpen = true }, Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 8.dp)) { Text(if ((d?.optInt("lang") ?: 0) > 0) serverName(st, d?.optInt("lang") ?: 0) else "Any server", maxLines = 1) }
                 if (sc == "only") OutlinedButton({ onlyOpen = true }, Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Chosen · ${only.size}", maxLines = 1) }
             }
             if (sc == "only") {
@@ -975,6 +1037,35 @@ private fun AccessSheet(u: JSONObject, close: () -> Unit, saved: () -> Unit) {
                     busy = true
                     scope.launch { try { Api.post("/api/users/perms", obj("id" to u.optString("id"), "perms" to org.json.JSONArray(on.toList()))); saved() } catch (e: ApiError) { toast(ctx, e.message ?: "Not saved") }; busy = false }
                 }, Modifier.weight(1.4f), enabled = !busy) { Text(if (busy) "Saving" else "Save") }
+            }
+        }
+    }
+}
+
+/** Pick a picture, choose crop or whole picture, and how strongly it shows. */
+@Composable
+private fun BgEditor(title: String, bg: Bg) {
+    val ctx = LocalContext.current
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { u -> if (u != null) bg.pick(ctx, u) }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(4.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(width = 64.dp, height = 96.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest).clickable { pick.launch("image/*") }, contentAlignment = Alignment.Center) {
+                val im = bg.image
+                if (im != null) androidx.compose.foundation.Image(im, null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop) else Icon(Icons.Rounded.Image, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton({ pick.launch("image/*") }) { Text(if (bg.image == null) "Choose" else "Change") }
+                    if (bg.image != null) TextButton({ bg.clear(ctx) }) { Text("Remove") }
+                }
+                if (bg.image != null) {
+                    val o = listOf("crop" to "Fill", "fit" to "Whole")
+                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                        o.forEachIndexed { i, (k, l) -> SegmentedButton(bg.fit == k, { bg.fit = k; bg.save() }, SegmentedButtonDefaults.itemShape(i, o.size)) { Text(l) } }
+                    }
+                    Slider(bg.alpha, { bg.alpha = it }, valueRange = 0.1f..1f, onValueChangeFinished = { bg.save() })
+                }
             }
         }
     }

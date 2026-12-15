@@ -1,0 +1,292 @@
+package com.ryanjr.app
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** AI accounts: pick an account, give it a role, and it runs on the server. */
+@Composable
+fun AgentsPage(back: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
+    var data by remember { mutableStateOf<JSONObject?>(null) }
+    var choices by remember { mutableStateOf(listOf<JSONObject>()) }
+    var editing by remember { mutableStateOf<Pair<String, String>?>(null) }   // email to name
+    suspend fun load() { try { data = Api.get("/api/agent") } catch (_: ApiError) {} }
+    LaunchedEffect(Unit) {
+        try { choices = Api.get("/api/grabber").arr("choices") } catch (_: ApiError) {}
+        while (true) { load(); kotlinx.coroutines.delay(4000) }
+    }
+    val roles = (data?.arr("roles") ?: emptyList()).associateBy { it.optString("email").lowercase() }
+    val hasKey = data?.optBoolean("hasKey") == true
+    val canCard = data?.optBoolean("canCard") == true
+
+    val ed = editing
+    if (ed != null) { RoleEditor(ed.first, ed.second, data?.strs("models") ?: emptyList(), hasKey, canCard) { editing = null; scope.launch { load() } }; return }
+
+    Screen("AI accounts", back) {
+        if (!hasKey) item {
+            Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Info, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant); Spacer(Modifier.width(8.dp))
+                Text("No AI key yet. The admin adds it below.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        item { KeyCard(hasKey) { scope.launch { load() } } }
+        item { SectionTitle("Accounts") }
+        if (choices.isEmpty()) item { Text("Add an account first.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(12.dp)) }
+        items(choices.size) { k ->
+            val a = choices[k]; val em = a.optString("email").lowercase()
+            val nm = a.optString("nickname").ifBlank { em }
+            val r = roles[em]
+            val on = r?.optBoolean("enabled") == true
+            Seg(k, choices.size, { editing = em to nm }) {
+                Avatar(a.optString("image"), nm, 40.dp); Spacer(Modifier.width(12.dp))
+                TitleSub(nm, roleSummary(r))
+                if (on) Box(Modifier.size(10.dp)) { androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) { drawCircle(androidx.compose.ui.graphics.Color(0xFF32B37A)) } }
+                Spacer(Modifier.width(6.dp))
+                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        item { Spacer(Modifier.height(24.dp)) }
+    }
+}
+
+private fun triggerLabel(on: String) = when (on) {
+    "new_message" -> "someone messages this account"
+    "new_follower" -> "someone follows this account"
+    "tick" -> "the timer runs"
+    else -> on
+}
+
+private fun stepLabel(s: JSONObject?): String {
+    if (s == null) return ""
+    return when (s.optString("action")) {
+        "follow_sender" -> "follow them back"
+        "send_message" -> "reply: " + s.optString("text").take(40)
+        "create_post" -> "post: " + s.optString("text").take(40)
+        "ai" -> "ask the brain (" + s.optString("into").ifBlank { "reply" } + ")"
+        "ai_gate" -> "only continue if the brain says yes"
+        "count" -> "add to a counter"
+        "stop" -> "stop"
+        else -> s.optString("action")
+    }
+}
+
+private fun roleSummary(r: JSONObject?): String {
+    if (r == null) return "No role yet"
+    if (!r.optBoolean("enabled")) return "Off"
+    if (r.optString("mode") == "workflow") return "Task: " + r.optString("workflowPrompt").take(40).ifBlank { "custom" }
+    val t = r.optJSONObject("triggers")
+    val on = listOfNotNull(
+        if (t?.optBoolean("confession") == true) "confessions" else null,
+        if (t?.optBoolean("replyDM") == true) "replies" else null,
+        if (t?.optBoolean("followBack") == true) "follows back" else null,
+    )
+    return if (on.isEmpty()) "On" else on.joinToString(", ")
+}
+
+@Composable
+private fun KeyCard(hasKey: Boolean, done: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
+    var open by remember { mutableStateOf(false) }
+    var admin by remember { mutableStateOf(false) }
+    var saved by remember { mutableStateOf("") }      // the saved key (full for admin, masked otherwise)
+    var key by remember { mutableStateOf("") }        // what the admin is typing
+    var reveal by remember { mutableStateOf(false) }
+    var err by remember { mutableStateOf("") }
+    suspend fun loadKey() { try { val k = Api.get("/api/agent/key"); admin = k.optBoolean("admin"); saved = k.optString("key") } catch (_: ApiError) {} }
+    LaunchedEffect(open) { if (open) loadKey() }
+    Seg(0, 1, { open = !open }) {
+        Icon(Icons.Rounded.Key, null); Spacer(Modifier.width(12.dp))
+        TitleSub("AI key (OpenRouter)", if (hasKey) "Set" else "Not set")
+        Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    if (open) Column(Modifier.fillMaxWidth().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (!admin) {
+            Text(if (hasKey) "A key is set. Only the admin can view or change it." else "Not set. Only the admin can add it.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (saved.isNotBlank()) Text(saved, style = MaterialTheme.typography.bodyMedium)
+        } else {
+            if (saved.isNotBlank()) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(if (reveal) saved else (saved.take(6) + "…" + saved.takeLast(4)), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+                IconButton({ reveal = !reveal }) { Icon(if (reveal) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, "Show") }
+                IconButton({ (ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("ai key", saved)); toast(ctx, "Copied key") }) { Icon(Icons.Rounded.ContentCopy, "Copy") }
+            }
+            OutlinedTextField(key, { key = it.trim() }, Modifier.fillMaxWidth(), singleLine = true, label = { Text(if (saved.isBlank()) "OpenRouter key" else "Replace key") }, visualTransformation = if (reveal) androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation())
+            ErrorLine(err)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button({ scope.launch { try { Api.post("/api/agent/key", obj("key" to key)); key = ""; loadKey(); done() } catch (e: ApiError) { err = e.message ?: "Could not save" } } }, Modifier.weight(1f), enabled = key.isNotBlank()) { Text("Save") }
+                if (saved.isNotBlank()) OutlinedButton({ scope.launch { try { Api.post("/api/agent/key", obj("key" to "")); key = ""; loadKey(); done() } catch (_: ApiError) {} } }) { Text("Clear") }
+            }
+            Text("Get a key at openrouter.ai. It stays on your server.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+/** The full role: model with fallbacks, persona, rules, knowledge, hours, triggers. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun RoleEditor(email: String, name: String, models: List<String>, hasKey: Boolean, canCard: Boolean, close: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
+    var r by remember { mutableStateOf<JSONObject?>(null) }
+    LaunchedEffect(email) { try { r = Api.get("/api/agent/role?email=" + Api.enc(email)) } catch (_: ApiError) {} }
+    val d = r
+    if (d == null) { Screen(name, close) { item { Text("Loading", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)) } }; return }
+
+    var enabled by remember { mutableStateOf(d.optBoolean("enabled")) }
+    var model by remember { mutableStateOf(d.optString("model")) }
+    var fallbacks by remember { mutableStateOf((d.optJSONArray("fallbacks") ?: JSONArray()).let { a -> (0 until a.length()).joinToString("\n") { a.optString(it) } }) }
+    var thinking by remember { mutableStateOf(d.optBoolean("thinking")) }
+    var persona by remember { mutableStateOf(d.optString("persona")) }
+    var rules by remember { mutableStateOf(d.optString("rules")) }
+    var knowledge by remember { mutableStateOf(d.optString("knowledge")) }
+    var refusal by remember { mutableStateOf(d.optString("refusal").ifBlank { "Sorry, I can only help with what I'm set up for." }) }
+    val hrs = d.optJSONObject("hours")
+    var from by remember { mutableStateOf((hrs?.optInt("from") ?: 0).toString()) }
+    var to by remember { mutableStateOf((hrs?.optInt("to") ?: 24).toString()) }
+    val tg = d.optJSONObject("triggers")
+    var followBack by remember { mutableStateOf(tg?.optBoolean("followBack") == true) }
+    var replyDM by remember { mutableStateOf(tg?.optBoolean("replyDM") == true) }
+    var confession by remember { mutableStateOf(tg?.optBoolean("confession") == true) }
+    var header by remember { mutableStateOf(d.optJSONObject("confession")?.optString("header")?.ifBlank { "Confession" } ?: "Confession") }
+    var asImage by remember { mutableStateOf(d.optJSONObject("confession")?.optBoolean("asImage") == true) }
+    var modelMenu by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var mode by remember { mutableStateOf(d.optString("mode").ifBlank { "simple" }) }
+    var taskPrompt by remember { mutableStateOf(d.optString("workflowPrompt")) }
+    var workflow by remember { mutableStateOf(d.optJSONObject("workflow")) }
+    var compiling by remember { mutableStateOf(false) }
+    var compileErr by remember { mutableStateOf("") }
+
+    fun apply(template: String) {
+        when (template) {
+            "confession" -> { persona = "A warm, anonymous confession box. Never reveal who sent anything."; rules = "Post what people privately send as anonymous confessions. Do not chat back."; confession = true; replyDM = false; followBack = true; header = "Confession" }
+            "consultant" -> { persona = "A calm, polite consultant who answers briefly and clearly."; rules = "Answer only questions about the service. Politely refuse anything else."; replyDM = true; confession = false; followBack = true }
+        }
+    }
+    fun doSave(afterClose: Boolean) {
+        busy = true
+        val body = obj(
+            "email" to email, "enabled" to enabled, "model" to model, "thinking" to thinking, "mode" to mode,
+            "persona" to persona, "rules" to rules, "knowledge" to knowledge, "refusal" to refusal,
+            "fallbacks" to JSONArray(fallbacks.split("\n").map { it.trim() }.filter { it.isNotEmpty() }),
+            "hours" to obj("from" to (from.toIntOrNull() ?: 0), "to" to (to.toIntOrNull() ?: 24)),
+            "triggers" to obj("followBack" to followBack, "replyDM" to replyDM, "confession" to confession),
+            "confession" to obj("header" to header, "asImage" to (asImage && canCard)),
+        )
+        scope.launch {
+            try { Api.post("/api/agent/role", body); toast(ctx, "Saved"); if (afterClose) close() }
+            catch (e: ApiError) { toast(ctx, e.message ?: "Could not save") }
+            busy = false
+        }
+    }
+
+    Screen(name, close, actions = { TextButton({ doSave(true) }, enabled = !busy) { Text("Save") } }) {
+        item {
+            Seg(0, 1) {
+                TitleSub("Turn on", if (!hasKey && (replyDM)) "Needs the AI key" else "Runs on the server")
+                Switch(enabled, { enabled = it; doSave(false) })
+            }
+        }
+        item {
+            val opts = listOf("simple" to "Simple", "workflow" to "Task from a prompt")
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                opts.forEachIndexed { i, (k, l) -> SegmentedButton(mode == k, { mode = k }, SegmentedButtonDefaults.itemShape(i, opts.size)) { Text(l, maxLines = 1) } }
+            }
+        }
+        if (mode == "simple") {
+            item { SectionTitle("Start from") }
+            item {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AssistChip({ apply("confession") }, { Text("Confession") }, leadingIcon = { Icon(Icons.Rounded.Lock, null, Modifier.size(16.dp)) })
+                    AssistChip({ apply("consultant") }, { Text("Consultant") }, leadingIcon = { Icon(Icons.Rounded.SupportAgent, null, Modifier.size(16.dp)) })
+                }
+            }
+            item { SectionTitle("What it does") }
+            item { SwitchRow(0, 3, "Follow back new followers", followBack) { followBack = it } }
+            item { SwitchRow(1, 3, "Reply to private messages", replyDM) { replyDM = it; if (it) confession = false } }
+            item { SwitchRow(2, 3, "Confession: post what people send", confession) { confession = it; if (it) replyDM = false } }
+            if (confession) item {
+                OutlinedTextField(header, { header = it }, Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true, label = { Text("Post title") })
+            }
+            if (confession) item {
+                SwitchRow(0, 1, "Post as an image card" + if (!canCard) " (needs the server image tool)" else "", asImage && canCard) { asImage = it }
+            }
+        } else {
+            item { SectionTitle("Describe the task") }
+            item { Text("Write what it should do in plain words. The brain builds the steps once; after that it runs on its own and only uses the brain where a step needs it.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp, bottom = 4.dp)) }
+            item { OutlinedTextField(taskPrompt, { taskPrompt = it }, Modifier.fillMaxWidth(), label = { Text("For example: when someone follows me, follow back, and when they message me, reply kindly only about my shop") }, minLines = 3) }
+            item {
+                Button({
+                    compiling = true; compileErr = ""
+                    scope.launch {
+                        try { val res = Api.post("/api/agent/compile", obj("email" to email, "prompt" to taskPrompt)); workflow = res.optJSONObject("workflow"); mode = "workflow"; toast(ctx, "Task built") }
+                        catch (e: ApiError) { compileErr = e.message ?: "Could not build the task" }
+                        compiling = false
+                    }
+                }, Modifier.fillMaxWidth().padding(top = 8.dp), enabled = !compiling && taskPrompt.isNotBlank() && hasKey) { Text(if (compiling) "Building" else "Build the task") }
+                if (!hasKey) Text("Add the AI key first.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(start = 4.dp, top = 4.dp))
+                ErrorLine(compileErr)
+            }
+            val wf = workflow
+            if (wf != null) {
+                item { SectionTitle("Steps it will run") }
+                val rules = wf.optJSONArray("rules") ?: JSONArray()
+                items(rules.length()) { ri ->
+                    val rule = rules.optJSONObject(ri); val steps = rule.optJSONArray("do") ?: JSONArray()
+                    Seg(ri, rules.length()) {
+                        Column(Modifier.weight(1f)) {
+                            Text("When " + triggerLabel(rule.optString("on")), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                            for (si in 0 until steps.length()) Text("• " + stepLabel(steps.optJSONObject(si)), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+        }
+        item { SectionTitle("How it talks") }
+        item { OutlinedTextField(persona, { persona = it }, Modifier.fillMaxWidth(), label = { Text("Personality and voice") }, minLines = 2) }
+        item { OutlinedTextField(rules, { rules = it }, Modifier.fillMaxWidth().padding(top = 8.dp), label = { Text("What it may do (and refuse)") }, minLines = 2) }
+        item { OutlinedTextField(knowledge, { knowledge = it }, Modifier.fillMaxWidth().padding(top = 8.dp), label = { Text("Knowledge / notes it can use") }, minLines = 3) }
+        item { OutlinedTextField(refusal, { refusal = it }, Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true, label = { Text("What it says when it can't answer") }) }
+        item { SectionTitle("Brain") }
+        item {
+            ExposedDropdownMenuBox(modelMenu, { modelMenu = it }) {
+                OutlinedTextField(model, { model = it.trim() }, Modifier.menuAnchor().fillMaxWidth(), singleLine = true, label = { Text("Main model") }, placeholder = { Text("Pick or type a model id") }, trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(modelMenu) })
+                val sugg = models.filter { model.isBlank() || it.contains(model, true) }
+                if (sugg.isNotEmpty()) ExposedDropdownMenu(modelMenu, { modelMenu = false }) {
+                    sugg.forEach { m -> DropdownMenuItem({ Text(m, maxLines = 1) }, { model = m; modelMenu = false }) }
+                }
+            }
+            Text("Any OpenRouter model works. The ones ending in :free cost nothing.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp, top = 2.dp))
+        }
+        item { OutlinedTextField(fallbacks, { fallbacks = it }, Modifier.fillMaxWidth().padding(top = 8.dp), label = { Text("Fallback models (one per line)") }, minLines = 2) }
+        item { SwitchRow(0, 1, "Let it think (slower, costs more)", thinking) { thinking = it } }
+        item { SectionTitle("Active hours (24h, server time)") }
+        item {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(from, { from = it.filter(Char::isDigit).take(2) }, Modifier.weight(1f), singleLine = true, label = { Text("From") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                OutlinedTextField(to, { to = it.filter(Char::isDigit).take(2) }, Modifier.weight(1f), singleLine = true, label = { Text("To") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+            }
+            Text("Leave 0 to 24 for always on.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp, top = 4.dp))
+        }
+        item {
+            Button({ doSave(true) }, Modifier.fillMaxWidth().padding(top = 16.dp), enabled = !busy) { Text("Save role") }
+        }
+        item { Spacer(Modifier.height(24.dp)) }
+    }
+}

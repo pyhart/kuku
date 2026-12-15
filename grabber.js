@@ -44,6 +44,19 @@ const pushLog = (e) => { log.unshift({ at: Date.now(), ...e }); if (log.length >
 
 let run = 0;                           // generation: a new start makes older loops stop
 const langOf = new Map();              // treasure_box_id -> language code of the server it was dropped on (the feed tells us)
+// Learn which language NAME each server NUMBER is, without guessing: a box carries a number and a group,
+// and the group rankings know the code, so where they meet we label the number. Persisted in stats.
+const LANG_FILE = path.join(__dirname, '.langnames.json');
+const groupCode = new Map();           // conversation_id -> code (from the group rankings the app fetches)
+let langNames = {}; try { langNames = JSON.parse(fs.readFileSync(LANG_FILE, 'utf8')) || {}; } catch {}
+let langNamesDirty = false;
+// Called by groups.list after a ranking: remember each group's language code.
+function learnCodes(code, ids) { if (!code || !Array.isArray(ids)) return; for (const id of ids) if (id) groupCode.set(String(id), String(code)); }
+function labelFromGroup(num, group) {
+  const code = groupCode.get(String(group)); if (!code || !num) return;
+  if (langNames[String(num)] !== code) { langNames[String(num)] = code; langNamesDirty = true; }
+}
+setInterval(() => { if (langNamesDirty) { try { fs.writeFileSync(LANG_FILE, JSON.stringify(langNames)); langNamesDirty = false; } catch {} } }, 15000).unref();
 const bump = (lang, field, n) => { const k = String(lang || 0); const o = stats.byLang[k] || (stats.byLang[k] = { boxes: 0, points: 0, missed: 0 }); o[field] += n; };
 const handled = new Set();             // boxes we are finished with
 const active = new Map();              // id -> { total, opened, next, born }
@@ -203,7 +216,7 @@ async function feedLoop(gen) {
         const ms = Array.isArray(r.data) ? r.data : [];
         for (const m of ms) {
           if (m.type !== 7) continue;
-          try { const bid = String(JSON.parse(m.extra_data || '{}').treasure_box_id || ''); if (bid) { boxGroup.set(bid, m.conversation_id); const lg = Number(JSON.parse(m.extra_data || '{}').language || 0); if (lg) langOf.set(bid, lg); feed.boxes++; } } catch {}
+          try { const bid = String(JSON.parse(m.extra_data || '{}').treasure_box_id || ''); if (bid) { boxGroup.set(bid, m.conversation_id); const lg = Number(JSON.parse(m.extra_data || '{}').language || 0); if (lg) { langOf.set(bid, lg); labelFromGroup(lg, m.conversation_id); } feed.boxes++; } } catch {}
         }
         if (ms.length) feed.cursors.set(a.email, ms[ms.length - 1].id);
         more = Boolean(r.has_more) && ms.length > 0;
@@ -313,8 +326,8 @@ function setConfig(b) {
   return status();
 }
 const isNoWorker = (email) => cfg.noWorker.includes(String(email || '').trim().toLowerCase());
-const status = () => ({ lookout: cfg.lookout, lookoutNote, enabled: cfg.enabled, accounts: cfg.accounts, noWorker: cfg.noWorker, old: cfg.old, oldOnly: cfg.oldOnly, mode: cfg.mode, scope: cfg.scope, only: cfg.only, lang: cfg.lang || 0, safe: { ...cfg.safe, used: { ...usedToday() } }, exclude: cfg.exclude, feed: { ready: feed.ready, boxes: feed.boxes }, running: cfg.enabled && Date.now() - stats.beat < 20000, stats: { ...stats, beat: undefined }, log: log.slice(0, 200) });
+const status = () => ({ lookout: cfg.lookout, lookoutNote, enabled: cfg.enabled, accounts: cfg.accounts, noWorker: cfg.noWorker, old: cfg.old, oldOnly: cfg.oldOnly, mode: cfg.mode, scope: cfg.scope, only: cfg.only, lang: cfg.lang || 0, safe: { ...cfg.safe, used: { ...usedToday() } }, exclude: cfg.exclude, feed: { ready: feed.ready, boxes: feed.boxes }, langNames, running: cfg.enabled && Date.now() - stats.beat < 20000, stats: { ...stats, beat: undefined }, log: log.slice(0, 200) });
 // After a restart the accounts may not be signed in yet: keep the switch on and try again until they are.
 const boot = () => { if (!cfg.enabled) return; const again = () => { if (cfg.enabled && !start()) setTimeout(again, 15000); }; setTimeout(again, 6000); };
 
-module.exports = { resetStats, isNoWorker, setAccountProvider, setConfig, status, boot };
+module.exports = { resetStats, isNoWorker, setAccountProvider, setConfig, status, boot, learnCodes};

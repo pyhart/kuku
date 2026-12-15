@@ -55,6 +55,24 @@ object Prefs {
     }
 }
 
+/** Per-chat choices kept on this phone: which chats sit at the top, and which are silenced. */
+object ChatPrefs {
+    var pinned by mutableStateOf(setOf<String>())
+    var muted by mutableStateOf(setOf<String>())
+    var dmNotify by mutableStateOf(true)
+    var groupNotify by mutableStateOf(true)
+
+    fun init() {
+        pinned = Api.prefs.getStringSet("chat_pinned", emptySet()).orEmpty()
+        muted = Api.prefs.getStringSet("chat_muted", emptySet()).orEmpty()
+        dmNotify = Api.prefs.getBoolean("dmNotify", true)
+        groupNotify = Api.prefs.getBoolean("groupNotify", true)
+    }
+    fun pin(id: String, on: Boolean) { pinned = if (on) pinned + id else pinned - id; Api.prefs.edit().putStringSet("chat_pinned", pinned).apply() }
+    fun mute(id: String, on: Boolean) { muted = if (on) muted + id else muted - id; Api.prefs.edit().putStringSet("chat_muted", muted).apply() }
+    fun saveNotify() { Api.prefs.edit().putBoolean("dmNotify", dmNotify).putBoolean("groupNotify", groupNotify).apply() }
+}
+
 object Notifier {
     fun send(ctx: Context, text: String) {
         val nm = ctx.getSystemService(NotificationManager::class.java)

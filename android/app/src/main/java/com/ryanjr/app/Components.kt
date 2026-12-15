@@ -15,6 +15,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -71,12 +73,14 @@ fun Modifier.glass(shape: androidx.compose.ui.graphics.Shape): Modifier {
 
 /** The page background: the plain page colour with two soft glows of the accent, so glass has something to catch. */
 @Composable
-fun Modifier.glassBackdrop(): Modifier {
+fun Modifier.glassBackdrop(chat: Boolean = false): Modifier {
+    val bg = if (chat && Backdrops.chat.image != null) Backdrops.chat else Backdrops.app
     val cs = MaterialTheme.colorScheme
     val dark = cs.background.luminance() < 0.5f
     val a = cs.primary.copy(alpha = if (dark) 0.20f else 0.15f)
     val b = cs.tertiary.copy(alpha = if (dark) 0.10f else 0.08f)
     return this.background(cs.background).drawBehind {
+        drawBg(bg)
         drawRect(androidx.compose.ui.graphics.Brush.radialGradient(listOf(a, androidx.compose.ui.graphics.Color.Transparent), center = androidx.compose.ui.geometry.Offset(size.width * 0.1f, size.height * 0.04f), radius = size.width * 0.95f))
         drawRect(androidx.compose.ui.graphics.Brush.radialGradient(listOf(b, androidx.compose.ui.graphics.Color.Transparent), center = androidx.compose.ui.geometry.Offset(size.width * 0.95f, size.height * 0.92f), radius = size.width * 0.9f))
     }
@@ -152,13 +156,15 @@ fun segShape(i: Int, n: Int, outer: Dp = 20.dp, inner: Dp = 5.dp) = RoundedCorne
 )
 
 /** One row of a rounded, grouped list (Metrolist's settings look): corners soften and the row darkens while pressed. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun Seg(i: Int, n: Int, onClick: (() -> Unit)? = null, content: @Composable RowScope.() -> Unit) {
+fun Seg(i: Int, n: Int, onClick: (() -> Unit)? = null, modifier: Modifier = Modifier, onLongClick: (() -> Unit)? = null, card: Boolean = false, content: @Composable RowScope.() -> Unit) {
     val src = remember { MutableInteractionSource() }
     val pressed by src.collectIsPressedAsState()
     val corner = spring<Dp>(stiffness = Spring.StiffnessMediumLow)
-    val top by animateDpAsState(if (i == 0 || pressed) 20.dp else 5.dp, corner, label = "segTop")
-    val bottom by animateDpAsState(if (i == n - 1 || pressed) 20.dp else 5.dp, corner, label = "segBottom")
+    // card: every item is its own fully rounded tile with a gap; otherwise items join into one panel
+    val top by animateDpAsState(if (card || i == 0 || pressed) 20.dp else 5.dp, corner, label = "segTop")
+    val bottom by animateDpAsState(if (card || i == n - 1 || pressed) 20.dp else 5.dp, corner, label = "segBottom")
     val shape = RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom)
     val tint by animateColorAsState(
         if (pressed && onClick != null) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else androidx.compose.ui.graphics.Color.Transparent,
@@ -166,8 +172,10 @@ fun Seg(i: Int, n: Int, onClick: (() -> Unit)? = null, content: @Composable RowS
     )
     val haptic = LocalHapticFeedback.current
     Row(
-        Modifier.fillMaxWidth().clip(shape).glass(shape).background(tint)
-            .then(if (onClick != null) Modifier.clickable(interactionSource = src, indication = null, onClick = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onClick() }) else Modifier)
+        modifier.fillMaxWidth().then(if (card) Modifier.padding(bottom = 10.dp) else Modifier).clip(shape).glass(shape).background(tint)
+            .then(if (onClick != null || onLongClick != null) Modifier.combinedClickable(interactionSource = src, indication = null,
+                onClick = { if (onClick != null) { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onClick() } },
+                onLongClick = if (onLongClick != null) ({ haptic.performHapticFeedback(HapticFeedbackType.LongPress); onLongClick() }) else null) else Modifier)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically, content = content,
     )

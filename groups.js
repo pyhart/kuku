@@ -8,8 +8,11 @@ let getAccounts = () => [];                          // set by the server: (emai
 const setAccountProvider = (fn) => { getAccounts = fn; };
 
 const authBad = (r) => r && r.status === 'error' && /login|token|auth/i.test(String(r.message || ''));
-async function call(a, p, extra, body) {
-  const go = async () => (await mt.call(p, { _token: a.token, ...(extra || {}) }, body === undefined ? null : body, undefined, a.device)).data || {};
+const LOCALES = { en: 'en_US', id: 'id_ID', es: 'es_MX', pt: 'pt_BR', fr: 'fr_FR', de: 'de_DE', th: 'th_TH', vi: 'vi_VN', ar: 'ar_SA' };
+// The language the phone reports is the "server" Mobi answers from: each language has its own group ranking.
+const asLang = (dev, lang) => (lang && LOCALES[lang] ? { ...dev, _language: lang, _locale: LOCALES[lang] } : dev);
+async function call(a, p, extra, body, lang) {
+  const go = async () => (await mt.call(p, { _token: a.token, ...(extra || {}) }, body === undefined ? null : body, undefined, asLang(a.device, lang))).data || {};
   const tk = a.token; let r = await go();
   if (authBad(r) && a.password) {
     if (a.token === tk) { try { const l = await mt.login(a.email, a.password, undefined, a.device); if (l.ok) a.token = l.token; } catch {} }
@@ -26,9 +29,10 @@ const fresh = async (key, ttl, fn) => {
   const v = await fn(); cache.set(key, { at: Date.now(), v }); return v;
 };
 
-async function list(email) {
+async function list(email, lang) {
   const a = pick(email ? [email] : 'all'); if (!a) throw new Error('That account is not logged in.');
-  return fresh('list:' + a.email, 30000, async () => {
+  lang = LOCALES[lang] ? String(lang) : '';
+  return fresh('list:' + a.email + ':' + lang, 30000, async () => {
     const gl = await call(a, '/api/feeds/getGroupChatList', {});
     if (gl.status === 'error') throw new Error(gl.message || 'Could not read the groups.');
     const joined = []; (Array.isArray(gl.data) ? gl.data : []).forEach((s) => (s.list || []).forEach((g) => joined.push({ id: g.conversation_id, name: g.name, image: g.image_url || '', at: g.created_at || 0 })));
@@ -36,14 +40,16 @@ async function list(email) {
     // the ranking comes in pages of 50 (page 0, 1, ...); keep going until a page is empty
     const rows = [];
     for (let p = 0; p < 8; p++) {
-      const rk = await call(a, '/api/groupChat/groupChatRank', { page: String(p) });
+      const rk = await call(a, '/api/groupChat/groupChatRank', { page: String(p) }, undefined, lang);
       const part = Array.isArray(rk.data) ? rk.data : [];
       if (!part.length) break;
       rows.push(...part);
     }
     const seen = new Set();
     const rank = rows.filter((x) => x.group_id && !seen.has(x.group_id) && seen.add(x.group_id)).map((x) => ({ id: x.group_id, rank: Number(x.index || 0), name: String(x.name || '').trim(), image: x.image_url || '', members: Number(x.chat_user_count || 0), full: !!x.is_full, joined: !!x.is_joined || ids.has(x.group_id) }));
-    return { account: a.email, joined, rank, at: Date.now() };
+    // teach the grabber which language code these group ids belong to, so it can name its server numbers
+    try { require('./grabber').learnCodes(lang || 'en', [...joined.map((g) => g.id), ...rank.map((r) => r.id)]); } catch {}
+    return { account: a.email, joined, rank, lang: lang || 'en', at: Date.now() };
   });
 }
 
@@ -51,15 +57,17 @@ async function list(email) {
 const job = { running: false, total: 0, done: 0, ok: 0, failed: 0, already: 0, log: [], startedAt: 0, note: '' };
 const jlog = (e) => { job.log.unshift({ at: Date.now(), ...e }); if (job.log.length > 60) job.log.length = 60; };
 
-async function joinOne(a, id) {
-  const r = await call(a, '/api/feeds/join', {}, `conversation_id=${enc(id)}&remarks=`);
+async function joinOne(a, id, lang) {
+  const r = await call(a, '/api/feeds/join', {}, `conversation_id=${enc(id)}&remarks=`, lang);
   if (r.status === 'success') return { ok: true };
   const msg = String(r.message || '');
   if (/already/i.test(msg)) return { already: true, msg };
   return { ok: false, msg: msg || 'Rejected' };
 }
 
-async function startJoin({ ids, emails }) {
+function stopJoin() { if (job.running) { job.stop = true; job.note = 'Stopped'; } return jobStatus(); }
+async function startJoin({ ids, emails, lang }) {
+  lang = LOCALES[lang] ? String(lang) : '';
   if (job.running) throw new Error('A join is already running.');
   const accts = getAccounts(emails === 'all' || !emails ? 'all' : emails);
   if (!accts.length) throw new Error('Pick at least one logged-in account.');
@@ -67,18 +75,19 @@ async function startJoin({ ids, emails }) {
   const plans = [];
   for (const a of accts) {
     let gids = Array.isArray(ids) && ids.length ? ids.slice() : null;
-    const l = await list(a.email).catch(() => null);
+    const l = await list(a.email, lang).catch(() => null);
     if (!gids) gids = ((l && l.rank) || []).filter((g) => !g.joined && !g.full).map((g) => g.id);
     else if (l) { const have = new Set(l.joined.map((g) => g.id)); gids = gids.filter((g) => !have.has(g)); }
     plans.push({ a, gids });
   }
-  Object.assign(job, { running: true, total: plans.reduce((n, p) => n + p.gids.length, 0), done: 0, ok: 0, failed: 0, already: 0, log: [], startedAt: Date.now(), note: '' });
+  Object.assign(job, { stop: false, running: true, total: plans.reduce((n, p) => n + p.gids.length, 0), done: 0, ok: 0, failed: 0, already: 0, log: [], startedAt: Date.now(), note: '' });
   (async () => {
     // accounts run side by side, each account joins one group at a time (gentle on Mobi)
     await Promise.all(plans.map(async ({ a, gids }) => {
       for (const id of gids) {
+        if (job.stop) break;
         try {
-          const r = await joinOne(a, id);
+          const r = await joinOne(a, id, lang);
           if (r.ok) { job.ok++; jlog({ account: a.email, id, ok: true }); }
           else if (r.already) { job.already++; }
           else { job.failed++; jlog({ account: a.email, id, ok: false, msg: String(r.msg || '').slice(0, 80) }); }
@@ -86,7 +95,7 @@ async function startJoin({ ids, emails }) {
         job.done++;
         await sleep(450);
       }
-      cache.delete('list:' + a.email);
+      for (const k of [...cache.keys()]) if (k.startsWith('list:' + a.email)) cache.delete(k);
     }));
     job.running = false;
   })().catch((e) => { job.running = false; job.note = e.message; });
@@ -150,10 +159,12 @@ async function members(id, email) {
       const r = await call(a, '/api/feeds/getParticipants', { conversation_id: String(id), page: String(p) });
       const rows = Array.isArray(r.data) ? r.data : [];
       let added = 0;
-      rows.forEach((u) => { const uid = String(u.id || u.user_id || ''); if (uid && !seen.has(uid)) { seen.add(uid); added++; out.push({ id: uid, name: u.nickname || '', image: u.image_url || '' }); } });
+      // role 1 is the owner (repeated at the top of every page), 2 an admin, 0 a member
+      rows.forEach((u) => { const uid = String(u.id || u.user_id || ''); if (uid && !seen.has(uid)) { seen.add(uid); added++; out.push({ id: uid, name: u.nickname || '', image: String(u.image_url || '').replace(/^http:\/\//, 'https://'), role: Number(u.role || 0), level: Number(u.level || 0) }); } });
       if (!added) break;
     }
-    return { id, items: out };
+    out.sort((x, y) => (x.role === 1 ? 0 : x.role > 1 ? 1 : 2) - (y.role === 1 ? 0 : y.role > 1 ? 1 : 2));
+    return { id, items: out, total: out.length };
   });
 }
 
@@ -207,7 +218,8 @@ async function voice(id, audio, seconds, email) {
   if (!audio || audio.length < 200) throw new Error('The recording is empty.');
   if (audio.length > 700 * 1024) throw new Error('The recording is too long.');
   const url = await upload(a, audio, 'm4a', 'audio/mp4');
-  const r = await call(a, '/api/feeds/sendMessage', {}, `conversation_id=${enc(id)}&type=5&media_url=${enc(url)}&media_duration=${Math.max(1, Math.round(seconds || 1))}`);
+  // the real app sends media_path (not media_url); the server fills media_url from it
+  const r = await call(a, '/api/feeds/sendMessage', {}, `conversation_id=${enc(id)}&type=5&media_path=${enc(url)}&media_duration=${Math.max(1, Math.round(seconds || 1))}`);
   if (r.status !== 'success') { try { require('./logs').add('chat', 'Voice not sent: ' + String(r.message || '').slice(0, 120), { email: a.email, conv: id }); } catch {} throw new Error(r.message || 'Mobi did not send it.'); }
   cache.delete('chat:' + a.email + ':' + id);
   return { ok: true };
@@ -220,7 +232,8 @@ async function image(id, bytes, w, h, email) {
   const kind = bytes[0] === 0xff ? ['jpeg', 'image/jpeg'] : bytes[0] === 0x89 ? ['png', 'image/png'] : null;
   if (!kind) throw new Error('Use a JPEG or PNG picture.');
   const url = await upload(a, bytes, kind[0], kind[1]);
-  let body = `conversation_id=${enc(id)}&type=3&image_url=${enc(url)}&original_image_url=${enc(url)}`;
+  // the real app sends image_path (not image_url); the server fills image_url/original_image_url from it
+  let body = `conversation_id=${enc(id)}&type=3&image_path=${enc(url)}`;
   if (w > 0 && h > 0) body += `&image_width=${Math.round(w)}&image_height=${Math.round(h)}`;
   const r = await call(a, '/api/feeds/sendMessage', {}, body);
   if (r.status !== 'success') { try { require('./logs').add('chat', 'Picture not sent: ' + String(r.message || '').slice(0, 120), { email: a.email, conv: id }); } catch {} throw new Error(r.message || 'Mobi did not send it.'); }
@@ -244,9 +257,57 @@ async function notices(email) {
 async function review(conv, id, action, email) {
   const a = pick(email ? [email] : 'all'); if (!a) throw new Error('That account is not logged in.');
   const r = await call(a, '/api/feeds/review', {}, `conversation_id=${enc(conv)}&id=${enc(id)}&action=${enc(action)}`);
-  cache.delete('notices:' + a.email); cache.delete('list:' + a.email);
+  cache.delete('notices:' + a.email); for (const k of [...cache.keys()]) if (k.startsWith('list:' + a.email)) cache.delete(k);
   if (r.status !== 'success') throw new Error(r.message || 'Mobi did not accept that.');
   return { ok: true, message: r.message || '' };
 }
 
-module.exports = { members, warm, conversations, image, voice, notices, review, setAccountProvider, list, startJoin, jobStatus, history, send };
+// ----- group controls (Mobi checks who is allowed; a normal member gets "Permission denied")
+// These calls want their fields as signed params, not a form body (that is how the app sends them).
+const okOr = (r, what) => { if (r && r.status === 'success') return { ok: true }; const m = String((r && r.message) || '').trim(); throw new Error(m || (r && r.error_code === 403 ? 'Permission denied' : 'Mobi refused the ' + what + '.')); };
+function bust(a, id) { for (const k of [...cache.keys()]) if (k.includes(a.email) && (k.includes(id) || k.startsWith('list:') || k.startsWith('mem:'))) cache.delete(k); }
+
+// Delete a message for everyone. Works for your own where the group allows it, and for any message when you are owner or admin.
+async function retract(id, messageId, email) {
+  const a = pick(email ? [email] : 'all'); if (!a) throw new Error('That account is not logged in.');
+  const r = await call(a, '/api/feeds/retractMessage', { conversation_id: String(id), message_id: String(messageId) });
+  bust(a, id); return okOr(r, 'delete');
+}
+// Remove (kick) one or more members. Owner or admin only.
+async function kick(id, userIds, email) {
+  const a = pick(email ? [email] : 'all'); if (!a) throw new Error('That account is not logged in.');
+  const ids = (Array.isArray(userIds) ? userIds : [userIds]).join(',');
+  const r = await call(a, '/api/feeds/remove', { conversation_id: String(id), user_ids: ids });
+  bust(a, id); return okOr(r, 'remove');
+}
+// Make (action 1) or remove (action 0) an admin. Owner only.
+async function setAdmin(id, userIds, on, email) {
+  const a = pick(email ? [email] : 'all'); if (!a) throw new Error('That account is not logged in.');
+  const ids = (Array.isArray(userIds) ? userIds : [userIds]).join(',');
+  const r = await call(a, '/api/feeds/setAdmin', { conversation_id: String(id), user_ids: ids, action: on ? '1' : '0' });
+  bust(a, id); return okOr(r, 'change');
+}
+// Leave the group.
+async function quit(id, email) {
+  const a = pick(email ? [email] : 'all'); if (!a) throw new Error('That account is not logged in.');
+  const r = await call(a, '/api/feeds/quit', { conversation_id: String(id) });
+  bust(a, id); return okOr(r, 'leave');
+}
+// Pin (action 1) or unpin (action 0) a message in the group.
+async function sticky(id, messageId, on, email) {
+  const a = pick(email ? [email] : 'all'); if (!a) throw new Error('That account is not logged in.');
+  const r = await call(a, '/api/feeds/setStickyMessage', { conversation_id: String(id), message_id: String(messageId), action: on ? '1' : '0' });
+  bust(a, id); return okOr(r, 'pin');
+}
+// Mute / unmute on Mobi's side, or set the group notice. Pass only what you are changing.
+async function config(id, fields, email) {
+  const a = pick(email ? [email] : 'all'); if (!a) throw new Error('That account is not logged in.');
+  const p = { conversation_id: String(id) };
+  if (fields.mute !== undefined) p.no_disturbing = fields.mute ? '1' : '0';
+  if (fields.notice !== undefined) { p.notice = String(fields.notice); p.sticky_notice = fields.stickyNotice ? '1' : '0'; }
+  if (fields.background !== undefined) p.background_path = String(fields.background);
+  const r = await call(a, '/api/feeds/updatConversationConfig', p);
+  bust(a, id); return okOr(r, 'change');
+}
+
+module.exports = { stopJoin, members, warm, conversations, image, voice, notices, review, setAccountProvider, list, startJoin, jobStatus, history, send, retract, kick, setAdmin, quit, sticky, config };

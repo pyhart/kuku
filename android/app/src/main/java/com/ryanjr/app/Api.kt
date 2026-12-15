@@ -25,7 +25,7 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         Api.init(this)
-        Prefs.init()
+        Prefs.init(); ChatPrefs.init(); Backdrops.init(this)
     }
 }
 

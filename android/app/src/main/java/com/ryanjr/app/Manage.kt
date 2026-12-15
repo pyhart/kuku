@@ -98,7 +98,7 @@ fun AccountsScreen(create: () -> Unit) {
         }
         items(list.size) { i ->
             val a = list[i]
-            Seg(i, list.size, onClick = { AcctRecent.touch(a.optString("email")); edit = a }) {
+            Seg(i, list.size, onClick = { AcctRecent.touch(a.optString("email")); edit = a }, card = true) {
                 Avatar(null, a.optString("nickname").ifBlank { a.optString("email") }, 40.dp)
                 Spacer(Modifier.width(12.dp))
                 TitleSub(a.optString("nickname").ifBlank { a.optString("email") }, if (a.optString("status") == "ok") a.optString("email") else a.optString("label").ifBlank { a.optString("status") })

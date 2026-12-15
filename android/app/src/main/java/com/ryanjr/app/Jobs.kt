@@ -111,7 +111,7 @@ fun BooksScreen(open: (String, String) -> Unit, favs: () -> Unit, comment: () ->
                 item { SectionTitle("Recent") }
                 items(recent.size) { k ->
                     val b = recent[k]
-                    Seg(k, recent.size, { book.picked = b }) { Cover(b.optString("cover"), 36.dp, 48.dp); Spacer(Modifier.width(12.dp)); Text(b.optString("title"), Modifier.weight(1f), maxLines = 2, style = MaterialTheme.typography.titleSmall) }
+                    Seg(k, recent.size, { book.picked = b }, card = true) { Cover(b.optString("cover"), 36.dp, 48.dp); Spacer(Modifier.width(12.dp)); Text(b.optString("title"), Modifier.weight(1f), maxLines = 2, style = MaterialTheme.typography.titleSmall) }
                 }
             }
         } else {

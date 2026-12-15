@@ -170,7 +170,7 @@ fun ProfileScreen(id: String, name: String, back: () -> Unit, openList: (String)
         }
     }) {
         item {
-            ProfileHead(i, name, err, { viewer = true }, openList)
+            ProfileHead(i, name, err, id, { viewer = true }, openList)
             Spacer(Modifier.height(12.dp))
             if (mine) Button(edit, Modifier.fillMaxWidth()) { Icon(Icons.Rounded.Edit, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Edit profile") } else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Button({ run("follow", listOf(me)) }, Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Follow", maxLines = 1, fontSize = 14.sp) }
@@ -341,7 +341,8 @@ fun PictureViewer(i0: JSONObject?, fallbackName: String, close: () -> Unit) {
 
 /** The MangaToon style header: cover, avatar, name, bio and follow counts. */
 @Composable
-fun ProfileHead(i: JSONObject?, name: String, err: String, onAvatar: () -> Unit, openList: (String) -> Unit) {
+fun ProfileHead(i: JSONObject?, name: String, err: String, uid: String = "", onAvatar: () -> Unit, openList: (String) -> Unit) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
     Column {
             Box(Modifier.fillMaxWidth().height(150.dp).clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
                 val cv = i?.optString("cover").orEmpty()
@@ -352,7 +353,16 @@ fun ProfileHead(i: JSONObject?, name: String, err: String, onAvatar: () -> Unit,
                 Box(Modifier.clip(CircleShape).border(3.dp, MaterialTheme.colorScheme.surface, CircleShape).clickable { onAvatar() }) { Avatar(i?.optString("image"), name, 84.dp) }
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f).padding(bottom = 4.dp)) {
-                    Text(i?.optString("name")?.ifBlank { name } ?: name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val shownId = (i?.optString("id")?.ifBlank { uid } ?: uid)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(i?.optString("name")?.ifBlank { name } ?: name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, false))
+                        if (shownId.isNotBlank()) {
+                            Spacer(Modifier.width(6.dp))
+                            Icon(Icons.Rounded.ContentCopy, "Copy ID", Modifier.size(28.dp).clip(CircleShape).clickable {
+                                (ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("user id", shownId)); toast(ctx, "Copied ID")
+                            }.padding(5.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
                     val g = i?.optInt("gender") ?: 0
                     val vip = i?.optInt("vip") ?: 0
                     val bd = i?.optJSONArray("badges")

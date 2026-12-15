@@ -744,10 +744,11 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname.startsWith('/api/groups')) {
       const gp = require('./groups'); const p = url.pathname;
       try {
-        if (p === '/api/groups' && req.method === 'GET') { gp.warm(url.searchParams.get('email') || ''); return json(res, 200, await gp.list(url.searchParams.get('email') || '')); }
+        if (p === '/api/groups' && req.method === 'GET') { gp.warm(url.searchParams.get('email') || ''); return json(res, 200, await gp.list(url.searchParams.get('email') || '', url.searchParams.get('lang') || '')); }
         if (p === '/api/groups/members' && req.method === 'GET') return json(res, 200, await gp.members(url.searchParams.get('id') || '', url.searchParams.get('email') || ''));
         if (p === '/api/groups/conversations' && req.method === 'GET') return json(res, 200, await gp.conversations(url.searchParams.get('email') || ''));
-        if (p === '/api/groups/join' && req.method === 'POST') { const b = await readBody(req); return json(res, 200, await gp.startJoin({ ids: b.ids, emails: b.emails })); }
+        if (p === '/api/groups/join' && req.method === 'POST') { const b = await readBody(req); return json(res, 200, await gp.startJoin({ ids: b.ids, emails: b.emails, lang: b.lang })); }
+        if (p === '/api/groups/join/stop' && req.method === 'POST') return json(res, 200, gp.stopJoin());
         if (p === '/api/groups/job' && req.method === 'GET') return json(res, 200, gp.jobStatus());
         if (p === '/api/groups/chat' && req.method === 'GET') return json(res, 200, await gp.history(url.searchParams.get('id') || '', url.searchParams.get('email') || ''));
         if (p === '/api/groups/notices' && req.method === 'GET') return json(res, 200, await gp.notices(url.searchParams.get('email') || ''));
@@ -755,6 +756,12 @@ const server = http.createServer(async (req, res) => {
         if (p === '/api/groups/voice' && req.method === 'POST') { const b = await readBody(req); return json(res, 200, await gp.voice(b.id, Buffer.from(String(b.audio || ''), 'base64'), Number(b.dur) || 1, b.email)); }
         if (p === '/api/groups/image' && req.method === 'POST') { const b = await readBody(req); return json(res, 200, await gp.image(b.id, Buffer.from(String(b.data || ''), 'base64'), Number(b.w) || 0, Number(b.h) || 0, b.email)); }
         if (p === '/api/groups/send' && req.method === 'POST') { const b = await readBody(req); return json(res, 200, await gp.send(b.id, b.text, b.email, b.reply)); }
+        if (p === '/api/groups/retract' && req.method === 'POST') { const b = await readBody(req); return json(res, 200, await gp.retract(b.id, b.messageId, b.email)); }
+        if (p === '/api/groups/kick' && req.method === 'POST') { const b = await readBody(req); return json(res, 200, await gp.kick(b.id, b.userIds, b.email)); }
+        if (p === '/api/groups/admin' && req.method === 'POST') { const b = await readBody(req); return json(res, 200, await gp.setAdmin(b.id, b.userIds, b.on, b.email)); }
+        if (p === '/api/groups/quit' && req.method === 'POST') { const b = await readBody(req); return json(res, 200, await gp.quit(b.id, b.email)); }
+        if (p === '/api/groups/pin' && req.method === 'POST') { const b = await readBody(req); return json(res, 200, await gp.sticky(b.id, b.messageId, b.on, b.email)); }
+        if (p === '/api/groups/config' && req.method === 'POST') { const b = await readBody(req); return json(res, 200, await gp.config(b.id, b, b.email)); }
       } catch (e) { return json(res, 400, { error: e.message }); }
     }
     if (url.pathname === '/api/grabber' && (req.method === 'GET' || req.method === 'POST')) {
@@ -770,13 +777,34 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, req.method === 'POST' ? f.setConfig(await readBody(req)) : f.status());
     }
     if (url.pathname === '/api/grabber/reset' && req.method === 'POST') { require('./grabber').resetStats(); return json(res, 200, { ok: true }); }
+    // AI accounts: roles for any signed-in user; the brain key is admin only.
+    if (url.pathname.startsWith('/api/agent')) {
+      const ag = require('./agent');
+      try {
+        if (url.pathname === '/api/agent' && req.method === 'GET') return json(res, 200, ag.listRoles());
+        if (url.pathname === '/api/agent/role' && req.method === 'GET') return json(res, 200, ag.getRole(url.searchParams.get('email') || ''));
+        if (url.pathname === '/api/agent/role' && req.method === 'POST') { const b = await readBody(req); return json(res, 200, ag.setRole(b.email, b)); }
+        if (url.pathname === '/api/agent/role/remove' && req.method === 'POST') { const b = await readBody(req); return json(res, 200, { ok: ag.removeRole(b.email) }); }
+        if (url.pathname === '/api/agent/compile' && req.method === 'POST') { const b = await readBody(req); return json(res, 200, await ag.compile(b.email, b.prompt)); }
+        if (url.pathname === '/api/agent/key' && req.method === 'GET') {
+          const admin = auth.isAdmin(auth.who(req));
+          return json(res, 200, { hasKey: ag.hasKey(), admin, key: admin ? ag.rawKey() : ag.maskedKey() });
+        }
+        if (url.pathname === '/api/agent/key' && req.method === 'POST') {
+          if (!auth.isAdmin(auth.who(req))) return json(res, 403, { error: 'Only the admin can add the AI key.' });
+          const b = await readBody(req); ag.setKey(b.key); return json(res, 200, { ok: true, hasKey: ag.hasKey() });
+        }
+      } catch (e) { return json(res, 400, { error: e.message }); }
+      return json(res, 404, { error: 'Not found' });
+    }
     if (url.pathname === '/api/grabber/groups' && req.method === 'GET') {
       const st = require('./grabber').status(); const gp2 = require('./groups');
+      const lang = url.searchParams.get('lang') || '';     // browse another server's ranking (en, id, es, ...)
       const who = (st.accounts || []).slice(0, 4); const seen = new Map();
       for (const em of (who.length ? who : [''])) {
-        try { const r = await gp2.list(em); (r.joined || []).forEach((x) => { if (!seen.has(x.id)) seen.set(x.id, { id: x.id, name: x.name, image: x.image || '', joined: true }); }); (r.rank || []).forEach((x) => { if (!seen.has(x.id)) seen.set(x.id, { id: x.id, name: x.name, image: x.image || '', joined: false }); }); } catch {}
+        try { const r = await gp2.list(em, lang); (r.joined || []).forEach((x) => { if (!seen.has(x.id)) seen.set(x.id, { id: x.id, name: x.name, image: x.image || '', joined: true }); }); (r.rank || []).forEach((x) => { if (!seen.has(x.id)) seen.set(x.id, { id: x.id, name: x.name, image: x.image || '', joined: false }); }); } catch {}
       }
-      return json(res, 200, { accounts: who, items: [...seen.values()] });
+      return json(res, 200, { accounts: who, lang, items: [...seen.values()] });
     }
     if (url.pathname === '/api/prefs' && req.method === 'GET') {
       const p = (await cloud.pull('prefs'))[0];
@@ -1508,6 +1536,7 @@ server.listen(PORT, '0.0.0.0', () => {
     g.setAccountProvider(acctsFor);
     require('./groups').setAccountProvider(acctsFor);
     require('./feeder').setAccountProvider(acctsFor);
+    try { const ag = require('./agent'); ag.setAccountProvider(acctsFor); ag.boot(); } catch (e) { console.error('agent:', e.message); }
     g.boot();
   } catch (e) { console.error('grabber:', e.message); }
   setTimeout(resumeBulkJob, 8000);

@@ -1,6 +1,17 @@
 package com.ryanjr.app
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.rounded.AlternateEmail
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PersonRemove
+import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.NotificationsOff
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -171,6 +182,7 @@ fun GroupsPage(openProfile: (String, String) -> Unit, back: (() -> Unit)? = null
     var chat by remember { mutableStateOf<Triple<String, String, String>?>(null) }
     // Kept here, not inside the list page, so closing a chat returns to the tab it was opened from (Chats, Groups or Notices).
     var tab by rememberSaveable { mutableStateOf("chats") }
+    var focus by remember { mutableLongStateOf(0L) }
     var email by remember { mutableStateOf(Api.prefs.getString("grpAcct", "") ?: "") }
     var sync by remember { mutableStateOf(Api.prefs.getBoolean("grpSync", false)) }
     var choices by remember { mutableStateOf(Local.get("choices")?.arr("choices") ?: emptyList()) }
@@ -188,10 +200,10 @@ fun GroupsPage(openProfile: (String, String) -> Unit, back: (() -> Unit)? = null
     Box(Modifier.fillMaxSize()) {
         if (c != null) {
             BackHandler { chat = null }
-            Box(Modifier.fillMaxSize().padding(bottom = LocalBottomInset.current)) { ChatPage(c.first, c.second, c.third, email, choices, { accountSheet = true }, sync) { chat = null } }
+            Box(Modifier.fillMaxSize().padding(bottom = LocalBottomInset.current)) { ChatPage(c.first, c.second, c.third, email, choices, { accountSheet = true }, sync, focus, openProfile) { chat = null } }
         } else {
-            ChatsHome(email, choices, { accountSheet = true }, sync, setSync, plus, { plus = false }, openProfile, back, tab, { tab = it }) { id, name, img -> chat = Triple(id, name, img) }
-            FloatingActionButton({ plus = true }, Modifier.align(Alignment.BottomEnd).padding(16.dp).padding(bottom = LocalBottomInset.current)) { Icon(Icons.Rounded.Add, "Find and join") }
+            ChatsHome(email, choices, { accountSheet = true }, sync, setSync, plus, { plus = false }, openProfile, back, tab, { tab = it }, { id, name, img, f -> focus = f; chat = Triple(id, name, img) }) { id, name, img -> focus = 0L; chat = Triple(id, name, img) }
+            FloatingActionButton({ plus = true }, Modifier.align(Alignment.BottomEnd).padding(16.dp).padding(bottom = maxOf(LocalBottomInset.current, WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()))) { Icon(Icons.Rounded.Add, "Find and join") }
         }
     }
     if (accountSheet) ModalBottomSheet(onDismissRequest = { accountSheet = false; accQ = "" }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
@@ -216,11 +228,35 @@ fun GroupsPage(openProfile: (String, String) -> Unit, back: (() -> Unit)? = null
     }
 }
 
+/** Every saved message, in every group and chat, that tagged this account. Read from the phone's saved copies, so old ones are included. */
+private fun scanMentions(email: String, names: Map<String, Pair<String, String>>): List<JSONObject> {
+    val out = ArrayList<JSONObject>()
+    for ((k, v) in Api.prefs.all) {
+        if (!k.startsWith("c_chat_") || !k.endsWith("_$email") || v !is String) continue
+        val conv = k.removePrefix("c_chat_").removeSuffix("_$email")
+        val d = try { JSONObject(v) } catch (_: Exception) { continue }
+        val me = d.optString("me"); if (me.isBlank()) continue
+        val ms = d.optJSONArray("messages") ?: continue
+        val mem = Local.get("mem_$conv")?.arr("items")?.associateBy { it.optString("id") } ?: emptyMap()
+        for (i in 0 until ms.length()) {
+            val m = ms.getJSONObject(i); val a = m.optJSONArray("mentions") ?: continue
+            var hit = false
+            for (j in 0 until a.length()) if (a.optString(j) == me) hit = true
+            if (!hit || m.optString("from") == me) continue
+            val s = mem[m.optString("from")]
+            out += obj("conv" to conv, "id" to m.optLong("id"), "at" to m.optLong("at"), "text" to m.optString("text"),
+                "group" to (names[conv]?.first ?: conv), "gimage" to (names[conv]?.second ?: ""),
+                "from" to (s?.optString("name").orEmpty().ifBlank { m.optString("from") }), "image" to (s?.optString("image") ?: ""))
+        }
+    }
+    return out.sortedByDescending { it.optLong("at") }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ChatsHome(
     email: String, choices: List<JSONObject>, onSwitch: () -> Unit, sync: Boolean, setSync: (Boolean) -> Unit,
-    plus: Boolean, closePlus: () -> Unit, openProfile: (String, String) -> Unit, back: (() -> Unit)?, tab: String, setTab: (String) -> Unit, open: (String, String, String) -> Unit,
+    plus: Boolean, closePlus: () -> Unit, openProfile: (String, String) -> Unit, back: (() -> Unit)?, tab: String, setTab: (String) -> Unit, openAt: (String, String, String, Long) -> Unit, open: (String, String, String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
@@ -233,6 +269,10 @@ private fun ChatsHome(
     var job by remember { mutableStateOf<JSONObject?>(null) }
     var q by remember { mutableStateOf("") }
     var qRank by remember { mutableStateOf("") }
+    // "Server" = the language region Mobi answers from. Each one has its own ranking of groups.
+    var srv by remember { mutableStateOf("") }
+    var srvRank by remember { mutableStateOf(listOf<JSONObject>()) }
+    var srvBusy by remember { mutableStateOf(false) }
     var ask by remember { mutableStateOf("") }
     var cfg by remember { mutableStateOf(false) }
     var people by remember { mutableStateOf(false) }
@@ -246,16 +286,23 @@ private fun ChatsHome(
     }
     // Quiet loading: only when the switch is on (or the very first time, when nothing is saved yet). No spinner, the list just updates.
     LaunchedEffect(email, sync) {
-        if (data == null || sync) load()
+        var tries = 0
+        while (true) { load(); tries++; if (data != null || tries >= 4) break; delay(2500L * tries) }
         while (sync) { delay(30000); load() }
     }
     LaunchedEffect(Unit) { try { job = Api.get("/api/groups/job") } catch (_: ApiError) {} }
+    LaunchedEffect(srv, email) {
+        if (srv.isBlank()) return@LaunchedEffect
+        srvBusy = true; srvRank = emptyList()
+        try { srvRank = Api.get("/api/groups?lang=$srv" + if (email.isNotBlank()) "&email=" + enc(email) else "").arr("rank").filter { !it.optBoolean("joined") } } catch (_: ApiError) {}
+        srvBusy = false
+    }
     var polling by remember { mutableStateOf(false) }
     LaunchedEffect(polling) {
         while (polling) { delay(1500); try { job = Api.get("/api/groups/job") } catch (_: ApiError) {}; if (job?.optBoolean("running") != true) { polling = false; load() } }
     }
     fun join(ids: List<String>, emails: Any) = scope.launch {
-        try { job = Api.post("/api/groups/join", obj("ids" to JSONArray(ids), "emails" to (if (emails is List<*>) JSONArray(emails) else emails))); polling = true }
+        try { job = Api.post("/api/groups/join", obj("ids" to JSONArray(ids), "emails" to (if (emails is List<*>) JSONArray(emails) else emails), "lang" to srv)); polling = true }
         catch (e: ApiError) { toast(ctx, e.message ?: "Could not start") }
     }
     fun review(n: JSONObject, action: Int) = scope.launch {
@@ -272,11 +319,13 @@ private fun ChatsHome(
         } catch (_: Exception) { toast(ctx, "That file could not be read") }
     }
 
-    val joined = data?.arr("joined") ?: emptyList()
-    val rank = (data?.arr("rank") ?: emptyList()).filter { !it.optBoolean("joined") }
+    val lastAt = remember(convs) { (convs?.arr("items") ?: emptyList()).associate { it.optString("id") to it.optLong("at") } }
+    val joined = (data?.arr("joined") ?: emptyList()).sortedWith(compareByDescending<JSONObject> { it.optString("id") in ChatPrefs.pinned }.thenByDescending { lastAt[it.optString("id")] ?: 0L })
+    val rank0 = (data?.arr("rank") ?: emptyList()).filter { !it.optBoolean("joined") }
+    val rank = if (srv.isBlank()) rank0 else srvRank
     val shownRank = rank.filter { qRank.isBlank() || it.optString("name").contains(qRank.trim(), true) }
     val shown = joined.filter { q.isBlank() || it.optString("name").contains(q.trim(), true) }
-    val dms = (convs?.arr("items") ?: emptyList()).filter { it.optString("id").startsWith("sc_") }
+    val dms = (convs?.arr("items") ?: emptyList()).filter { it.optString("id").startsWith("sc_") }.sortedWith(compareByDescending<JSONObject> { it.optString("id") in ChatPrefs.pinned }.thenByDescending { it.optLong("at") })
     // Notices = Mobi's own messages (tags, followers, rewards) from the chat feed, plus its announcements.
     var cleared by remember { mutableStateOf(Api.prefs.getStringSet("notices_cleared", emptySet()).orEmpty()) }
     fun noteKey(n: JSONObject) = n.optString("title") + "|" + n.optString("text") + "|" + n.optLong("at")
@@ -287,12 +336,23 @@ private fun ChatsHome(
         (feedNotes + notices).filter { noteKey(it) !in cleared }
     }
         .filter { q.isBlank() || it.optString("id").contains(q.trim(), true) || it.optString("text").contains(q.trim(), true) }
+    var rowMenu by remember { mutableStateOf("") }
+    fun RowMute(cid: String, isGroupRow: Boolean) {
+        val on = cid !in ChatPrefs.muted
+        ChatPrefs.mute(cid, on)
+        if (isGroupRow) scope.launch { try { Api.post("/api/groups/config", obj("id" to cid, "mute" to on, "email" to email)) } catch (_: ApiError) {} }
+    }
+    val nameMap = remember(joined, dms) { (joined.map { it.optString("id") to (it.optString("name") to it.optString("image")) } + dms.map { it.optString("id") to (it.optString("name") to it.optString("image")) }).toMap() }
+    var mentionRows by remember(email) { mutableStateOf(listOf<JSONObject>()) }
+    LaunchedEffect(tab, email, convs) { if (tab == "mentions") mentionRows = withContext(Dispatchers.Default) { scanMentions(email, nameMap) } }
+    val commentMentions = allNotes.filter { Regex("mention|tagged|@", RegexOption.IGNORE_CASE).containsMatchIn(it.optString("title") + " " + it.optString("text")) }
     val pending = (notes?.arr("notices") ?: emptyList()).filter { (it.optJSONArray("actions")?.length() ?: 0) > 0 }
     val who = choices.firstOrNull { it.optString("email").equals(email, true) } ?: choices.firstOrNull()
     val running = job?.optBoolean("running") == true
     val acct = email.ifBlank { who?.optString("email") ?: "" }
 
     Screen("Chats", back, profile = false, actions = {
+        IconButton({ setTab("mentions"); q = "" }) { Icon(Icons.Rounded.AlternateEmail, "Mentions", tint = if (tab == "mentions") MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Unspecified) }
         IconButton({ cfg = true }) { Icon(Icons.Rounded.MoreVert, "Chat settings") }
         IconButton(onSwitch) { Avatar(who?.optString("image"), (who?.optString("nickname") ?: "").ifBlank { who?.optString("email") ?: "?" }, 32.dp) }
     }) {
@@ -306,7 +366,27 @@ private fun ChatsHome(
             OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth(), singleLine = true, leadingIcon = { Icon(Icons.Rounded.Search, null) }, placeholder = { Text("Search") })
             Spacer(Modifier.height(6.dp))
         }
-        if (tab == "notices") {
+        if (tab == "mentions") {
+            if (mentionRows.isEmpty() && commentMentions.isEmpty()) item { Text("No mentions yet", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)) }
+            items(mentionRows.size, key = { "m_" + mentionRows[it].optString("conv") + "_" + mentionRows[it].optLong("id") }) { k ->
+                val m = mentionRows[k]
+                Seg(k, mentionRows.size, { openAt(m.optString("conv"), m.optString("group"), m.optString("gimage"), m.optLong("id")) }, Modifier.animateItem()) {
+                    Avatar(m.optString("image"), m.optString("from"), 40.dp); Spacer(Modifier.width(12.dp))
+                    TitleSub(m.optString("from") + " in " + m.optString("group"), m.optString("text"))
+                    Text(SimpleDateFormat("d MMM", Locale.getDefault()).format(Date(m.optLong("at") * 1000)), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            if (commentMentions.isNotEmpty()) {
+                item { SectionTitle("In comments and posts") }
+                items(commentMentions.size) { k ->
+                    val n = commentMentions[k]; val link = n.optString("url")
+                    Seg(k, commentMentions.size, if (link.isNotBlank()) ({ openLink(ctx, link, openProfile) }) else null) {
+                        TitleSub(n.optString("title"), n.optString("text"))
+                        if (link.isNotBlank()) Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        } else if (tab == "notices") {
             if (pending.isNotEmpty()) {
                 item { SectionTitle("Requests · ${pending.size}") }
                 items(pending.size) { k ->
@@ -339,12 +419,18 @@ private fun ChatsHome(
             }
         } else if (tab == "chats") {
             if (dms.isEmpty()) item { Text("No private chats yet.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)) }
-            items(dms.size) { k ->
+            items(dms.size, key = { "d_" + dms[it].optString("id") }) { k ->
                 val c = dms[k]
                 val dmName = c.optString("name").ifBlank { c.optString("sub").ifBlank { when { c.optString("id").startsWith("nf_") -> "New followers"; c.optString("id").startsWith("csm_") || c.optString("id").startsWith("lsm_") -> "Notices"; else -> c.optString("id") } } }
-                Seg(k, dms.size, { open(c.optString("id"), dmName, c.optString("image")) }) {
-                    Avatar(c.optString("image"), dmName, 44.dp); Spacer(Modifier.width(12.dp))
-                    TitleSub(dmName, c.optString("text"))
+                val cid = c.optString("id")
+                Box {
+                    Seg(k, dms.size, { open(cid, dmName, c.optString("image")) }, Modifier.animateItem(), onLongClick = { rowMenu = cid }) {
+                        Avatar(c.optString("image"), dmName, 44.dp); Spacer(Modifier.width(12.dp))
+                        TitleSub(dmName, c.optString("text"))
+                        if (cid in ChatPrefs.muted) Icon(Icons.Rounded.NotificationsOff, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (cid in ChatPrefs.pinned) Icon(Icons.Rounded.PushPin, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                    }
+                    RowMenu(rowMenu == cid, { rowMenu = "" }, cid, false) { RowMute(it, false) }
                 }
             }
         } else {
@@ -354,11 +440,17 @@ private fun ChatsHome(
                     if (running) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
                 }
             }
-            items(shown.size) { k ->
+            items(shown.size, key = { "g_" + shown[it].optString("id") }) { k ->
                 val g = shown[k]
-                Seg(k, shown.size, { open(g.optString("id"), g.optString("name"), g.optString("image")) }) {
-                    Avatar(g.optString("image"), g.optString("name"), 40.dp); Spacer(Modifier.width(12.dp))
-                    TitleSub(g.optString("name").ifBlank { g.optString("id") })
+                val gid = g.optString("id")
+                Box {
+                    Seg(k, shown.size, { open(gid, g.optString("name"), g.optString("image")) }, Modifier.animateItem(), onLongClick = { rowMenu = gid }) {
+                        Avatar(g.optString("image"), g.optString("name"), 40.dp); Spacer(Modifier.width(12.dp))
+                        TitleSub(g.optString("name").ifBlank { gid })
+                        if (gid in ChatPrefs.muted) Icon(Icons.Rounded.NotificationsOff, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (gid in ChatPrefs.pinned) Icon(Icons.Rounded.PushPin, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                    }
+                    RowMenu(rowMenu == gid, { rowMenu = "" }, gid, true) { RowMute(it, true) }
                 }
             }
         }
@@ -388,6 +480,13 @@ private fun ChatsHome(
                 SegmentedButton(people, { people = true }, SegmentedButtonDefaults.itemShape(1, 2)) { Text("People") }
             }
             Spacer(Modifier.height(8.dp))
+            if (!people) {
+                val servers = listOf("" to "My server", "en" to "English", "id" to "Indonesian", "es" to "Spanish", "pt" to "Portuguese", "fr" to "French", "de" to "German", "th" to "Thai", "vi" to "Vietnamese", "ar" to "Arabic")
+                androidx.compose.foundation.lazy.LazyRow(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(servers.size) { i -> FilterChip(srv == servers[i].first, { srv = servers[i].first; qRank = "" }, { Text(servers[i].second, maxLines = 1) }) }
+                }
+                if (srvBusy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(bottom = 6.dp))
+            }
             if (people) {
                 SearchField(qRank, { qRank = it }, {
                     scope.launch { try { found = Api.get("/api/people/search?q=${Api.enc(qRank.trim())}&scope=all").arr("items") } catch (_: ApiError) { found = emptyList() } }
@@ -407,7 +506,7 @@ private fun ChatsHome(
                     FilledTonalButton({ join(rank.filter { !it.optBoolean("full") }.map { it.optString("id") }, listOf(acct)) }, Modifier.weight(1f), enabled = !running && rank.isNotEmpty(), contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Join all", maxLines = 1) }
                     OutlinedButton({ ask = "all" }, Modifier.weight(1f), enabled = !running && rank.isNotEmpty(), contentPadding = PaddingValues(horizontal = 8.dp)) { Text("All accounts join all", maxLines = 1) }
                 }
-                if (rank.isEmpty()) Text("Nothing left to join.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(8.dp))
+                if (rank.isEmpty() && !srvBusy) Text("Nothing left to join.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(8.dp))
                 LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     items(shownRank.size) { k ->
                         val g = shownRank[k]
@@ -432,10 +531,13 @@ private fun ChatsHome(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ChatPage(id: String, name: String, image: String, email: String, choices: List<JSONObject>, onSwitch: () -> Unit, sync: Boolean, back: () -> Unit) {
+private fun ChatPage(id: String, name: String, image: String, email: String, choices: List<JSONObject>, onSwitch: () -> Unit, sync: Boolean, focus: Long, onProfile: (String, String) -> Unit, back: () -> Unit) {
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
     val key = "chat_${id}_$email"
+    var details by remember { mutableStateOf(false) }
+    var focused by remember(id, focus) { mutableLongStateOf(0L) }
+    var didFocus by remember(id, focus) { mutableStateOf(false) }
     var data by remember(key) { mutableStateOf(Local.get(key)) }
     var text by remember { mutableStateOf("") }
     var find by remember { mutableStateOf(false) }
@@ -543,25 +645,43 @@ private fun ChatPage(id: String, name: String, image: String, email: String, cho
 
     var mem by remember(id, email) { mutableStateOf(Local.get("mem_$id")?.arr("items") ?: emptyList()) }
     LaunchedEffect(id, email) {
-        if (mem.isEmpty() || sync) try {
+        if (mem.isEmpty() || sync || mem.firstOrNull()?.has("role") != true) try {
             val d = Api.get("/api/groups/members?id=" + enc(id) + if (email.isNotBlank()) "&email=" + enc(email) else "")
             if (d.arr("items").isNotEmpty()) { Local.put("mem_$id", d); mem = d.arr("items") }
         } catch (_: ApiError) {}
     }
     val byId = remember(mem) { mem.associateBy { it.optString("id") } }
+    if (details) GroupDetails(id, name, image, email, mem, ownUid, { details = false }, onProfile) { mem = it }
     val ownUid = data?.optString("me").orEmpty().ifBlank { (choices.firstOrNull { it.optString("email").equals(email, true) } ?: choices.firstOrNull())?.optString("uid").orEmpty() }
+    val isGroup = id.startsWith("gc_")
+    val myRole = mem.firstOrNull { it.optString("id") == ownUid }?.optInt("role") ?: 0
+    val canModerate = isGroup && myRole >= 1
+    fun act(path: String, body: JSONObject, okMsg: String) { scope.launch { try { Api.post(path, body); toast(ctx, okMsg); data = Local.get(key) } catch (e: ApiError) { toast(ctx, e.message ?: "Mobi refused that") } } }
     val all = data?.arr("messages") ?: emptyList()
     val msgs = if (q.isBlank()) all else all.filter { it.optString("text").contains(q.trim(), true) }
-    LaunchedEffect(msgs.size, q) { if (msgs.isNotEmpty() && q.isBlank()) list.scrollToItem(msgs.size - 1) }
+    LaunchedEffect(msgs.size, q) {
+        if (msgs.isEmpty() || q.isNotBlank()) return@LaunchedEffect
+        if (focus > 0L && !didFocus) {
+            val i = msgs.indexOfFirst { it.optLong("id") == focus }
+            if (i >= 0) { didFocus = true; list.scrollToItem(maxOf(0, i - 1)); focused = focus; delay(2600); focused = 0L; return@LaunchedEffect }
+        }
+        if (focus <= 0L || didFocus.not() && msgs.none { it.optLong("id") == focus }) list.scrollToItem(msgs.size - 1)
+    }
     Scaffold(
+        modifier = Modifier.glassBackdrop(chat = true),
+        containerColor = androidx.compose.ui.graphics.Color.Transparent,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background.copy(alpha = 0.84f)),
                 title = {
                     if (find) OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text("Search") })
-                    else Row(verticalAlignment = Alignment.CenterVertically) {
+                    else Row(Modifier.clip(RoundedCornerShape(14.dp)).clickable { if (id.startsWith("gc_")) details = true }.padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Avatar(image, name, 36.dp); Spacer(Modifier.width(10.dp))
-                        Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+                        Column {
+                            Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+                            if (id.startsWith("gc_") && mem.isNotEmpty()) Text("${mem.size} members", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                 },
                 navigationIcon = { IconButton({ if (find) { find = false; q = "" } else back() }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
@@ -706,8 +826,9 @@ private fun ChatPage(id: String, name: String, image: String, email: String, cho
                     var drag by remember { mutableFloatStateOf(0f) }
                     var menu by remember { mutableStateOf(false) }
                     val shift by animateFloatAsState(drag, label = "swipe")
-                    val bubble by animateColorAsState(if (mine) (if (dark) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.primary) else MaterialTheme.colorScheme.surfaceContainerHighest, label = "bubble")
-                    val onBubble = if (mine) (if (dark) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onPrimary) else MaterialTheme.colorScheme.onSurface
+                    val hl = m.optLong("id") == focused
+                    val bubble by animateColorAsState(if (hl) MaterialTheme.colorScheme.tertiaryContainer else if (mine) (if (dark) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.primary) else MaterialTheme.colorScheme.surfaceContainerHighest, label = "bubble")
+                    val onBubble = if (hl) MaterialTheme.colorScheme.onTertiaryContainer else if (mine) (if (dark) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onPrimary) else MaterialTheme.colorScheme.onSurface
                     val accent = if (mine) onBubble else MaterialTheme.colorScheme.primary
                     Box(Modifier.fillMaxWidth()) {
                         if (shift > 24f) Icon(Icons.AutoMirrored.Rounded.Reply, null, Modifier.align(Alignment.CenterStart).padding(start = 6.dp), tint = MaterialTheme.colorScheme.primary)
@@ -767,6 +888,8 @@ private fun ChatPage(id: String, name: String, image: String, email: String, cho
                                 DropdownMenu(menu, { menu = false }) {
                                     DropdownMenuItem(text = { Text("Reply") }, leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Reply, null) }, onClick = { menu = false; replyTo = m })
                                     if (m.optString("text").isNotBlank()) DropdownMenuItem(text = { Text("Copy") }, leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) }, onClick = { menu = false; (ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("message", m.optString("text"))); toast(ctx, "Copied") })
+                                    if (isGroup && canModerate && !m.optBoolean("gone")) DropdownMenuItem(text = { Text(if (m.optBoolean("pinned")) "Unpin" else "Pin") }, leadingIcon = { Icon(Icons.Rounded.PushPin, null) }, onClick = { menu = false; act("/api/groups/pin", obj("id" to id, "messageId" to m.optLong("id"), "on" to !m.optBoolean("pinned"), "email" to email), "Done") })
+                                    if (isGroup && (mine || canModerate) && !m.optBoolean("gone")) DropdownMenuItem(text = { Text("Delete for everyone", color = MaterialTheme.colorScheme.error) }, leadingIcon = { Icon(Icons.Rounded.DeleteOutline, null, tint = MaterialTheme.colorScheme.error) }, onClick = { menu = false; act("/api/groups/retract", obj("id" to id, "messageId" to m.optLong("id"), "email" to email), "Deleted") })
                                 }
                             }
                         }
@@ -774,5 +897,90 @@ private fun ChatPage(id: String, name: String, image: String, email: String, cho
                 }
             }
         }
+    }
+}
+
+/** Tap the header of a group: its picture, name and id, the owner and admins first, then everyone else.
+ *  The owner and admins can tap a member to make them admin, remove them, or open their profile. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun GroupDetails(id: String, name: String, image: String, email: String, members: List<JSONObject>, ownUid: String, close: () -> Unit, onProfile: (String, String) -> Unit, setMembers: (List<JSONObject>) -> Unit) {
+    var q by remember { mutableStateOf("") }
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val myRole = members.firstOrNull { it.optString("id") == ownUid }?.optInt("role") ?: 0
+    val canModerate = myRole >= 1
+    val owners = members.filter { it.optInt("role") == 1 }
+    val admins = members.filter { it.optInt("role") > 1 }
+    val rest = members.filter { it.optInt("role") <= 0 && (q.isBlank() || it.optString("name").contains(q.trim(), true)) }
+    var leaveAsk by remember { mutableStateOf(false) }
+    var picked by remember { mutableStateOf<JSONObject?>(null) }
+    fun refreshMem() { scope.launch { try { setMembers(Api.get("/api/groups/members?id=" + enc(id) + if (email.isNotBlank()) "&email=" + enc(email) else "").arr("items")) } catch (_: ApiError) {} } }
+    fun run(path: String, body: JSONObject, okMsg: String) { scope.launch { try { Api.post(path, body); toast(ctx, okMsg); refreshMem() } catch (e: ApiError) { toast(ctx, e.message ?: "Mobi refused that") } }; picked = null }
+
+    ModalBottomSheet(close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxHeight(0.94f).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            item {
+                Column(Modifier.fillMaxWidth().padding(bottom = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Avatar(image, name, 88.dp)
+                    Spacer(Modifier.height(10.dp))
+                    Text(name, style = MaterialTheme.typography.titleLarge, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                    Text(if (members.isEmpty()) "Loading members" else "${members.size} members" + if (canModerate) (if (myRole == 1) " · you are the owner" else " · you are an admin") else "", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("ID " + id.removePrefix("gc_"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.clickable {
+                        val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                        cm.setPrimaryClip(android.content.ClipData.newPlainText("group id", id.removePrefix("gc_"))); toast(ctx, "Copied")
+                    }.padding(6.dp))
+                    Spacer(Modifier.height(4.dp))
+                    OutlinedButton({ leaveAsk = true }) { Icon(Icons.AutoMirrored.Rounded.Logout, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Leave group") }
+                }
+            }
+            if (owners.isNotEmpty()) { item { SectionTitle("Owner") }; items(owners.size) { k -> MemberRow(owners[k], k, owners.size, Icons.Rounded.Star, ownUid, canModerate, myRole) { picked = it } } }
+            if (admins.isNotEmpty()) { item { SectionTitle("Admins") }; items(admins.size) { k -> MemberRow(admins[k], k, admins.size, Icons.Rounded.Shield, ownUid, canModerate, myRole) { picked = it } } }
+            item {
+                SectionTitle("Members")
+                OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth().padding(bottom = 6.dp), singleLine = true, leadingIcon = { Icon(Icons.Rounded.Search, null) }, placeholder = { Text("Search members") })
+            }
+            items(rest.size, key = { "mb_" + rest[it].optString("id") }) { k -> MemberRow(rest[k], k, rest.size, null, ownUid, canModerate, myRole) { picked = it } }
+            item { Spacer(Modifier.height(24.dp)) }
+        }
+    }
+
+    val u = picked
+    if (u != null) {
+        val uid = u.optString("id"); val uname = u.optString("name").ifBlank { uid }; val urole = u.optInt("role")
+        ModalBottomSheet({ picked = null }) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) { Avatar(u.optString("image"), uname, 48.dp); Spacer(Modifier.width(12.dp)); Text(uname, style = MaterialTheme.typography.titleMedium) }
+                Seg(0, if (canModerate && myRole == 1 && uid != ownUid) 3 else 1, { picked = null; onProfile(uid, uname) }) { Icon(Icons.Rounded.Person, null); Spacer(Modifier.width(12.dp)); Text("Open profile") }
+                // only the owner can set or remove admins and remove members
+                if (canModerate && myRole == 1 && uid != ownUid) {
+                    Seg(1, 3, { run("/api/groups/admin", obj("id" to id, "userIds" to uid, "on" to (urole <= 0), "email" to email), "Done") }) { Icon(Icons.Rounded.Shield, null); Spacer(Modifier.width(12.dp)); Text(if (urole > 0) "Remove as admin" else "Make admin") }
+                    Seg(2, 3, { run("/api/groups/kick", obj("id" to id, "userIds" to uid, "email" to email), "Removed") }) { Icon(Icons.Rounded.PersonRemove, null, tint = MaterialTheme.colorScheme.error); Spacer(Modifier.width(12.dp)); Text("Remove from group", color = MaterialTheme.colorScheme.error) }
+                }
+            }
+        }
+    }
+    if (leaveAsk) AlertDialog({ leaveAsk = false }, title = { Text("Leave this group?") }, text = { Text("You will stop getting its messages. You can join again later.") },
+        confirmButton = { TextButton({ leaveAsk = false; scope.launch { try { Api.post("/api/groups/quit", obj("id" to id, "email" to email)); toast(ctx, "Left the group"); close() } catch (e: ApiError) { toast(ctx, e.message ?: "Mobi refused that") } } }) { Text("Leave", color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton({ leaveAsk = false }) { Text("Cancel") } })
+}
+
+@Composable
+private fun MemberRow(u: JSONObject, i: Int, n: Int, badge: androidx.compose.ui.graphics.vector.ImageVector?, ownUid: String, canModerate: Boolean, myRole: Int, onPick: (JSONObject) -> Unit) {
+    Seg(i, n, { onPick(u) }) {
+        Avatar(u.optString("image"), u.optString("name"), 40.dp); Spacer(Modifier.width(12.dp))
+        TitleSub(u.optString("name").ifBlank { u.optString("id") } + if (u.optString("id") == ownUid) " (you)" else "", if (u.optInt("level") > 0) "Level ${u.optInt("level")}" else "")
+        if (badge != null) Icon(badge, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+    }
+}
+
+/** Long-press a chat or group row: pin it to the top, or silence it. */
+@Composable
+private fun RowMenu(open: Boolean, close: () -> Unit, id: String, isGroup: Boolean, onMute: (String) -> Unit) {
+    DropdownMenu(open, close) {
+        val pinned = id in ChatPrefs.pinned
+        val muted = id in ChatPrefs.muted
+        DropdownMenuItem(text = { Text(if (pinned) "Unpin from top" else "Pin to top") }, leadingIcon = { Icon(Icons.Rounded.PushPin, null) }, onClick = { close(); ChatPrefs.pin(id, !pinned) })
+        DropdownMenuItem(text = { Text(if (muted) "Unmute" else "Mute") }, leadingIcon = { Icon(if (muted) Icons.Rounded.Notifications else Icons.Rounded.NotificationsOff, null) }, onClick = { close(); onMute(id) })
     }
 }
