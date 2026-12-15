@@ -651,8 +651,8 @@ private fun ChatPage(id: String, name: String, image: String, email: String, cho
         } catch (_: ApiError) {}
     }
     val byId = remember(mem) { mem.associateBy { it.optString("id") } }
-    if (details) GroupDetails(id, name, image, email, mem, ownUid, { details = false }, onProfile) { mem = it }
     val ownUid = data?.optString("me").orEmpty().ifBlank { (choices.firstOrNull { it.optString("email").equals(email, true) } ?: choices.firstOrNull())?.optString("uid").orEmpty() }
+    if (details) GroupDetails(id, name, image, email, mem, ownUid, { details = false }, onProfile) { mem = it }
     val isGroup = id.startsWith("gc_")
     val myRole = mem.firstOrNull { it.optString("id") == ownUid }?.optInt("role") ?: 0
     val canModerate = isGroup && myRole >= 1
