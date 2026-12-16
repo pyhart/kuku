@@ -259,7 +259,6 @@ fun FavsScreen(back: () -> Unit, open: (String, String) -> Unit) {
     }
 }
 
-@Composable
 /** A book handed over from the Books tab so the comment screen opens straight on it. */
 object CommentTarget { var book: JSONObject? = null }
 

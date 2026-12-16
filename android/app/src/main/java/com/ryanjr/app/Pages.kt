@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.staggeredgrid.*
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -80,20 +81,70 @@ fun PostCard(p: JSONObject, openProfile: (String, String) -> Unit) {
     }
 }
 
-/** Moments: the posts of the people the main account follows. A page of its own, also a tab. */
+/** Moments: a two-column feed like the MangaToon community, that keeps loading more as you scroll. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FeedScreen(openProfile: (String, String) -> Unit, search: () -> Unit, write: () -> Unit) {
-    var items by remember { mutableStateOf(listOf<JSONObject>()) }
-    var loaded by remember { mutableStateOf(false) }
+    val items = remember { mutableStateListOf<JSONObject>() }
+    var page by remember { mutableStateOf(0) }
+    var more by remember { mutableStateOf(true) }
+    var loading by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf("") }
-    LaunchedEffect(Unit) {
-        try { items = Api.get("/api/people/posts").arr("items") } catch (e: ApiError) { err = e.message ?: "" }
-        loaded = true
+    val grid = rememberLazyStaggeredGridState()
+    val inset = LocalBottomInset.current
+    val op = LocalOpenProfile.current
+    val glass = MaterialTheme.colorScheme.background.copy(alpha = 0.84f)
+    suspend fun load(p: Int) {
+        if (loading) return
+        loading = true
+        try {
+            val r = Api.get("/api/people/posts?page=$p"); val arr = r.arr("items")
+            if (p == 0) items.clear()
+            items.addAll(arr)
+            more = r.optInt("next") != 0 && arr.isNotEmpty()
+            page = p
+        } catch (e: ApiError) { err = e.message ?: "" }
+        loading = false
     }
-    Screen("Moments", profile = false, actions = { IconButton(write) { Icon(Icons.Rounded.Add, "New post") }; IconButton(search) { Icon(Icons.Rounded.Search, "Search") } }) {
-        item { ErrorLine(err) }
-        if (items.isEmpty()) item { Text(if (loaded) "No posts yet" else "Loading", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)) }
-        items(items.size) { k -> PostCard(items[k], openProfile); Spacer(Modifier.height(8.dp)) }
+    LaunchedEffect(Unit) { load(0) }
+    LaunchedEffect(grid) {
+        snapshotFlow { grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }.collect { last ->
+            if (more && !loading && last >= 0 && last >= items.size - 4) load(page + 1)
+        }
+    }
+    Scaffold(
+        modifier = Modifier.glassBackdrop(),
+        containerColor = androidx.compose.ui.graphics.Color.Transparent,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        topBar = {
+            CenterAlignedTopAppBar(
+                title = { Text("Moments", maxLines = 1, style = MaterialTheme.typography.titleLarge) },
+                actions = {
+                    IconButton(write) { Icon(Icons.Rounded.Add, "New post") }
+                    IconButton(search) { Icon(Icons.Rounded.Search, "Search") }
+                    if (op != null) IconButton(op) { Avatar(Me.avatar, Me.name.ifBlank { Api.user }, 32.dp) }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = glass, scrolledContainerColor = glass),
+            )
+        },
+    ) { pad ->
+        if (items.isEmpty()) {
+            Box(Modifier.fillMaxSize().padding(top = pad.calculateTopPadding()), contentAlignment = Alignment.Center) {
+                Text(if (loading) "Loading" else err.ifBlank { "No posts yet" }, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        } else {
+            LazyVerticalStaggeredGrid(
+                columns = StaggeredGridCells.Fixed(2),
+                state = grid,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(10.dp, pad.calculateTopPadding() + 6.dp, 10.dp, 24.dp + inset),
+                verticalItemSpacing = 10.dp,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                items(items.size) { k -> PostCard(items[k], openProfile) }
+                if (more) item(span = StaggeredGridItemSpan.FullLine) { Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 2.5.dp) } }
+            }
+        }
     }
 }
 

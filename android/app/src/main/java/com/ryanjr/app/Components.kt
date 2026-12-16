@@ -228,7 +228,6 @@ fun SearchField(value: String, onChange: (String) -> Unit, onGo: () -> Unit, hin
     )
 }
 
-@Composable
 // Keeps the last answer per path in memory, so returning to a screen shows it at once with no blank
 // flash, and the list only changes when the data actually changed (new items just appear in place).
 private val pollCache = java.util.concurrent.ConcurrentHashMap<String, JSONObject>()
