@@ -1330,6 +1330,10 @@ const server = http.createServer(async (req, res) => {
         if (p === '/api/people/library' && req.method === 'GET') return json(res, 200, await mainLib.library());
         if (p === '/api/people/post/like' && req.method === 'POST') { const b = await readBody(req); return json(res, 200, await mainLib.likePost(b.id, b.on !== false)); }
         if (p === '/api/people/block' && req.method === 'POST') { const b = await readBody(req); return json(res, 200, await mainLib.blockUser(b.id, b.on !== false)); }
+        if (p === '/api/people/blocklist' && req.method === 'GET') return json(res, 200, await mainLib.blockList(Number(url.searchParams.get('page') || 0)));
+        if (p === '/api/people/blockedme' && req.method === 'GET') return json(res, 200, { items: mainLib.blockedByList(), status: mainLib.blockedByStatus() });
+        if (p === '/api/people/blockedme/scan' && req.method === 'POST') { await mainLib.scanBlockedBy(); return json(res, 200, { status: mainLib.blockedByStatus() }); }
+        if (p === '/api/people/blockedme/stop' && req.method === 'POST') return json(res, 200, { status: mainLib.stopBlockedByScan() });
         if (p === '/api/people/language' && req.method === 'GET') return json(res, 200, mainLib.language());
         if (p === '/api/people/language' && req.method === 'POST') { const b = await readBody(req); return json(res, 200, mainLib.setLanguage(b.lang)); }
         if (p === '/api/people/post/delete' && req.method === 'POST') { const b = await readBody(req); return json(res, 200, await mainLib.deletePost(b.id)); }

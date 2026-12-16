@@ -346,7 +346,9 @@ function summary(owner) {
 
 // What the UI may see: never the password or the token. owner null = the admin, who sees every account.
 function view(owner) {
-  return accounts.filter((a) => owns(a, owner)).map((a) => ({
+  return accounts.filter((a) => owns(a, owner))
+    .sort((x, y) => (y.primary ? 1 : 0) - (x.primary ? 1 : 0) || (y.at || 0) - (x.at || 0))   // your account first, then newest added/created on top
+    .map((a) => ({
     email: a.email,
     nickname: a.nickname || '',
     uid: a.uid || '',

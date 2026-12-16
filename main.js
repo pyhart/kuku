@@ -285,6 +285,12 @@ async function blockUser(id, on) {
   if (r.status !== 'success') throw new Error(r.message || 'Not accepted.');
   return { ok: true };
 }
+// The people the main account has blocked. Mobi has no endpoint for who has blocked you, so that list is not possible.
+async function blockList(page = 0) {
+  const d = await call('/api/relationship/blacklist', { page: String(page) });
+  const items = (Array.isArray(d.data) ? d.data : []).map((u) => ({ id: String(u.id || u.user_id || ''), name: u.nickname || '', image: u.image_url || '' })).filter((u) => u.id);
+  return { items, next: Number(d.next_page) || 0 };
+}
 // Story language of the main account: Mobi shows works and posts in this language.
 function language() { const m = cur(); const d = (m && m.device) || {}; return { lang: d._locale === 'zh_TW' ? 'tw' : d._language || 'en' }; }
 function setLanguage(lang) {
@@ -305,15 +311,54 @@ async function userInfo(id) {
   const d = await call('/api/users/info', { user_id: String(id) });
   if (d.status !== 'success') throw new Error(d.message || 'User not found');
   const i = d.data || {};
-  return {
+  const out = {
     id: String(i.id || id), name: i.nickname || '', image: i.image_url || '', intro: i.intro || i.biography || '',
     points: Number(pick(i, ['attraction', 'points', 'score'])) || 0,
     followers: Number(pick(i, ['followers_count', 'fans_count', 'follower_count', 'fans'])) || 0,
     following: Number(pick(i, ['follows_count', 'following_count', 'follow_count'])) || 0,
     isFollowing: Boolean(i.is_following), badges: (i.medals || []).map((m) => m.image_url).filter(Boolean).slice(0, 4), raw: undefined,
     cover: String(i.big_image_url || i.original_image_url || '').replace(/^http:\/\//, 'https://'), frame: String(i.avatar_box_url || '').replace(/^http:\/\//, 'https://'),
-    gender: Number(i.gender || 0), vip: Number(i.vip_level || 0), chat: String(i.conversation_id || ''), mutual: Boolean(i.is_mutual_following)
+    gender: Number(i.gender || 0), vip: Number(i.vip_level || 0), chat: String(i.conversation_id || ''), mutual: Boolean(i.is_mutual_following),
+    // is_blocking = you blocked them; is_blocked = they blocked you (Mobi has no list of the second kind, only this per-person flag)
+    blockedThem: Boolean(i.is_blocking || i.is_black), blockedYou: Boolean(i.is_blocked)
   };
+  noteBlockedBy(String(i.id || id), out.name, out.image, out.blockedYou);
+  return out;
+}
+
+// --- who has blocked the main account. Mobi has no list for this, so we find them one by one: from every profile we
+// open, and from a slow sweep of the people in your groups. A profile's is_blocked flag means that person blocked you.
+const blockedBy = new Map();
+const blkScan = { running: false, done: 0, total: 0, progress: '', at: 0 };
+function noteBlockedBy(id, name, image, yes) {
+  id = String(id || ''); if (!id) return;
+  if (yes) { const e = blockedBy.get(id) || { id, at: Date.now() }; if (name) e.name = name; if (image) e.image = image; blockedBy.set(id, e); }
+  else blockedBy.delete(id);
+}
+function blockedByList() { return [...blockedBy.values()].sort((a, b) => (b.at || 0) - (a.at || 0)).map((e) => ({ id: e.id, name: e.name || '', image: e.image || '', at: e.at || 0 })); }
+function blockedByStatus() { return { running: blkScan.running, done: blkScan.done, total: blkScan.total, found: blockedBy.size, progress: blkScan.progress, at: blkScan.at }; }
+function stopBlockedByScan() { blkScan.running = false; return blockedByStatus(); }
+async function scanBlockedBy() {
+  if (blkScan.running) return blockedByStatus();
+  blkScan.running = true; blkScan.done = 0; blkScan.total = 0; blkScan.progress = 'Reading your groups…';
+  (async () => {
+    try {
+      if (!members.at && !members.building) await buildMembers();
+      while (members.building) await new Promise((r) => setTimeout(r, 1000));
+      const list = members.list.slice();
+      blkScan.total = list.length;
+      for (const u of list) {
+        if (!blkScan.running) break;
+        try { await userInfo(u.id); } catch {}
+        blkScan.done++; blkScan.at = Date.now();
+        blkScan.progress = `Checked ${blkScan.done} of ${blkScan.total} group members, ${blockedBy.size} found`;
+        await new Promise((r) => setTimeout(r, 400));   // slow on purpose: Mobi flags fast lookups
+      }
+      blkScan.progress = `Done. ${blockedBy.size} people have blocked you.`;
+    } catch (e) { blkScan.progress = e.message || 'Could not finish the scan.'; }
+    blkScan.running = false; blkScan.at = Date.now();
+  })();
+  return blockedByStatus();
 }
 
 async function userList(kind, id, page = 0) {
@@ -386,4 +431,4 @@ async function comments(contentId, episodeId, page = 0) {
   return withToken((tk, dev) => mt.listComments(tk, contentId, episodeId, page)).then((r) => (Array.isArray(r) ? r : []));
 }
 
-module.exports = { notices, postComments, commentReplies, writeComment, likeComment, stored: () => (main && main.token ? main : null), setSessionProvider, comments, syncFromCloud, login, logout, status, updateProfile, isMain, emailOf, search, searchAuthors, userInfo, works, createPost, deletePost, topics, library, likePost, blockUser, language, setLanguage, posts, topicPosts, find, hotWords, userList, buildMembers, membersStatus, plain };
+module.exports = { notices, postComments, commentReplies, writeComment, likeComment, stored: () => (main && main.token ? main : null), setSessionProvider, comments, syncFromCloud, login, logout, status, updateProfile, isMain, emailOf, search, searchAuthors, userInfo, works, createPost, deletePost, topics, library, likePost, blockUser, blockList, blockedByList, blockedByStatus, scanBlockedBy, stopBlockedByScan, language, setLanguage, posts, topicPosts, find, hotWords, userList, buildMembers, membersStatus, plain };

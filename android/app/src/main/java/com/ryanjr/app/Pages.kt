@@ -134,7 +134,7 @@ fun FeedScreen(openProfile: (String, String) -> Unit, search: () -> Unit, write:
             }
         } else {
             LazyVerticalStaggeredGrid(
-                columns = StaggeredGridCells.Fixed(2),
+                columns = StaggeredGridCells.Fixed(Prefs.momentCols.coerceIn(1, 2)),
                 state = grid,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(10.dp, pad.calculateTopPadding() + 6.dp, 10.dp, 24.dp + inset),

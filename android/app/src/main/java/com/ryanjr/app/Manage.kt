@@ -396,6 +396,7 @@ fun MeScreen(back: (() -> Unit)?, openList: (String) -> Unit = {}, go: (String) 
             CardItem(Icons.Rounded.PersonAdd, "Following") { openList("follows") },
             CardItem(Icons.Rounded.Group, "Followers") { openList("followers") },
             CardItem(Icons.Rounded.Favorite, "Favourites") { go("favs") },
+            CardItem(Icons.Rounded.Block, "Blocked") { go("blocked") },
             if (Access.can("views")) CardItem(Icons.Rounded.Search, "Search") { go("search") } else null,
             if (Access.can("views")) CardItem(Icons.Rounded.History, "History") { go("history") } else null,
         ))

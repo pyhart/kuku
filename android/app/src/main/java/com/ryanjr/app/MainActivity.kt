@@ -120,6 +120,7 @@ fun Root() {
             composable("profile") { ProfileScreen(Me.uid, Me.name, { nav.popBackStack() }, { k -> nav.navigate("list/${Uri.encode(Me.uid)}/$k/${Uri.encode(Me.name)}") }, { pid, pn -> nav.navigate("profile/${Uri.encode(pid)}/${Uri.encode(pn)}") }, mine = true, edit = { nav.navigate("edit") }, write = { nav.navigate("newpost") }) }
             composable("edit") { MeScreen({ nav.popBackStack() }, startEdit = true) }
             composable("favs") { FavsScreen({ nav.popBackStack() }) { id, name -> nav.navigate("profile/${Uri.encode(id)}/${Uri.encode(name)}") } }
+            composable("blocked") { BlockedScreen({ nav.popBackStack() }) { id, name -> nav.navigate("profile/${Uri.encode(id)}/${Uri.encode(name)}") } }
             composable("comment") { CommentScreen { nav.popBackStack() } }
             composable("profile/{id}/{name}", listOf(navArgument("id") { type = NavType.StringType }, navArgument("name") { type = NavType.StringType })) { b ->
                 val id = b.arguments?.getString("id").orEmpty(); val name = b.arguments?.getString("name").orEmpty()

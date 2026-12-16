@@ -164,6 +164,15 @@ fun LookPage(back: () -> Unit) {
             }
         }
         gap()
+        item {
+            Text("Moments layout", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(4.dp))
+            val o = listOf(1 to "One column", 2 to "Two columns")
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                o.forEachIndexed { i, (k, l) -> SegmentedButton(Prefs.momentCols == k, { Prefs.momentCols = k; Prefs.save(scope) }, SegmentedButtonDefaults.itemShape(i, o.size)) { Text(l) } }
+            }
+            Text("How posts are shown in Moments: one below another, or two side by side.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp, top = 4.dp))
+        }
+        gap()
         item { BgEditor("Background", Backdrops.app) }
         gap()
         item { BgEditor("Chats and groups", Backdrops.chat) }

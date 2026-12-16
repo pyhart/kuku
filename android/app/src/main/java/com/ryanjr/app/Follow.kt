@@ -171,6 +171,19 @@ fun ProfileScreen(id: String, name: String, back: () -> Unit, openList: (String)
     }) {
         item {
             ProfileHead(i, name, err, id, { viewer = true }, openList)
+            if (i?.optBoolean("blockedYou") == true) {
+                Spacer(Modifier.height(10.dp))
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.errorContainer).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Block, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onErrorContainer); Spacer(Modifier.width(8.dp))
+                    Text("This person has blocked you.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onErrorContainer)
+                }
+            } else if (i?.optBoolean("blockedThem") == true) {
+                Spacer(Modifier.height(10.dp))
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Block, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant); Spacer(Modifier.width(8.dp))
+                    Text("You have blocked this person.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
             Spacer(Modifier.height(12.dp))
             if (mine) Button(edit, Modifier.fillMaxWidth()) { Icon(Icons.Rounded.Edit, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Edit profile") } else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Button({ run("follow", listOf(me)) }, Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Follow", maxLines = 1, fontSize = 14.sp) }
@@ -256,6 +269,83 @@ fun FavsScreen(back: () -> Unit, open: (String, String) -> Unit) {
     val run = rememberRunner()
     Screen("Favourites", back) {
         items(items.size) { i -> val u = items[i]; PersonRow(i, items.size, u, { open(u.optString("id"), u.optString("name")) }, run) }
+    }
+}
+
+// The people the main account has blocked, each with an unblock button. Mobi (MangaToon and NovelToon both) has no
+// way to see who has blocked you, so only this one list exists.
+@Composable
+fun BlockedScreen(back: () -> Unit, open: (String, String) -> Unit) {
+    val scope = rememberCoroutineScope()
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var tab by remember { mutableStateOf("blocked") }
+    val items = remember { mutableStateListOf<JSONObject>() }
+    var page by remember { mutableStateOf(0) }
+    var next by remember { mutableStateOf(0) }
+    var loading by remember { mutableStateOf(true) }
+    var err by remember { mutableStateOf("") }
+    val theyBlocked = remember { mutableStateListOf<JSONObject>() }
+    var scanning by remember { mutableStateOf(false) }
+    var progress by remember { mutableStateOf("") }
+    suspend fun load(p: Int) {
+        loading = true
+        try { val r = Api.get("/api/people/blocklist?page=$p"); if (p == 0) items.clear(); items.addAll(r.arr("items")); next = r.optInt("next"); page = p } catch (e: ApiError) { err = e.message ?: "" }
+        loading = false
+    }
+    suspend fun loadBlockedMe() {
+        try {
+            val r = Api.get("/api/people/blockedme"); theyBlocked.clear(); theyBlocked.addAll(r.arr("items"))
+            val s = r.optJSONObject("status"); scanning = s?.optBoolean("running") == true; progress = s?.optString("progress").orEmpty()
+        } catch (e: ApiError) { err = e.message ?: "" }
+    }
+    LaunchedEffect(Unit) { load(0); loadBlockedMe() }
+    // while a scan runs, keep pulling the growing list
+    LaunchedEffect(scanning) { while (scanning) { delay(3000); loadBlockedMe() } }
+    Screen("Blocked", back, actions = {
+        if (tab == "blockedme") IconButton({ scope.launch { try { Api.post("/api/people/blockedme/scan", obj()); scanning = true; loadBlockedMe() } catch (e: ApiError) { toast(ctx, e.message ?: "Could not start") } } }, enabled = !scanning) { Icon(Icons.Rounded.Refresh, "Check again") }
+    }) {
+        item {
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                SegmentedButton(tab == "blocked", { tab = "blocked" }, SegmentedButtonDefaults.itemShape(0, 2)) { Text("You blocked", maxLines = 1) }
+                SegmentedButton(tab == "blockedme", { tab = "blockedme"; scope.launch { loadBlockedMe() } }, SegmentedButtonDefaults.itemShape(1, 2)) { Text("Blocked you", maxLines = 1) }
+            }
+            Spacer(Modifier.height(10.dp))
+            if (tab == "blockedme") {
+                Text("${theyBlocked.size} ${if (theyBlocked.size == 1) "person has" else "people have"} blocked you", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(4.dp, 0.dp, 4.dp, 4.dp))
+                Text("Mobi has no ready list of who blocked you. Refresh checks everyone in all your groups one by one (slow on purpose) and adds anyone who has blocked you. Opening a profile adds them too. Newest on top.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(4.dp, 0.dp, 4.dp, 8.dp))
+                if (scanning || progress.isNotBlank()) Row(Modifier.padding(4.dp, 0.dp, 4.dp, 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (scanning) { CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp); Spacer(Modifier.width(8.dp)) }
+                    Text(progress, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            ErrorLine(err)
+        }
+        if (tab == "blocked") {
+            if (items.isEmpty() && !loading) item { Text("You have not blocked anyone.", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)) }
+            items(items.size) { i ->
+                val u = items[i]
+                Seg(i, items.size, onClick = { open(u.optString("id"), u.optString("name")) }) {
+                    Avatar(u.optString("image"), u.optString("name"), 40.dp)
+                    Spacer(Modifier.width(12.dp))
+                    TitleSub(u.optString("name").ifBlank { "User" }, "ID ${u.optString("id")}")
+                    OutlinedButton({ scope.launch { try { Api.post("/api/people/block", obj("id" to u.optString("id"), "on" to false)); items.remove(u); toast(ctx, "Unblocked") } catch (e: ApiError) { toast(ctx, e.message ?: "Not accepted") } } }, Modifier.height(32.dp), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)) { Text("Unblock", maxLines = 1, style = MaterialTheme.typography.labelMedium) }
+                }
+            }
+            item {
+                if (loading) Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                else if (next > 0) TextButton({ scope.launch { load(page + 1) } }, Modifier.fillMaxWidth()) { Text("More") }
+            }
+        } else {
+            if (theyBlocked.isEmpty() && !scanning) item { Text("No one found yet. Tap refresh to check your group members, or open someone's profile.", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)) }
+            items(theyBlocked.size) { i ->
+                val u = theyBlocked[i]
+                Seg(i, theyBlocked.size, onClick = { open(u.optString("id"), u.optString("name")) }) {
+                    Avatar(u.optString("image"), u.optString("name"), 40.dp)
+                    Spacer(Modifier.width(12.dp))
+                    TitleSub(u.optString("name").ifBlank { "User" }, "ID ${u.optString("id")}")
+                }
+            }
+        }
     }
 }
 
