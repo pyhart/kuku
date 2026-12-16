@@ -131,10 +131,14 @@ const warm = (email) => { const a = pick(email ? [email] : 'all'); if (a) feedAd
 const extraOf = (m) => { try { return JSON.parse(m.extra_data || '{}') || {}; } catch { return {}; } };
 const rowOf = (m) => {
   const x = extraOf(m); const rp = x.replied_info || null; const mn = x.mentioned_info || null;
+  const tb = x.treasure_box || x.treasureBox || null;
   return {
     id: Number(m.message_id || 0), at: Number(m.created_at || 0), type: Number(m.type || 0), from: String(m.from_user_id || ''), text: String(m.title || ''), sub: String(m.subtitle || ''),
+    // the sender's own name and picture, when the message carries them, so chats can show them without the member list
+    name: String(m.nickname || m.user_name || (m.user && m.user.nickname) || ''),
+    senderImage: String(m.clothes || (m.user && m.user.image_url) || '').replace(/^http:\/\//, 'https://'),
     image: m.image_url || m.original_image_url || '', media: m.media_url || '', dur: Number(m.media_duration || 0),
-    box: Number(x.treasure_box_id || 0) || undefined,
+    box: Number(x.treasure_box_id || m.treasure_box_id || (tb && tb.id) || 0) || undefined,
     reply: rp ? { id: Number(rp.replied_id || 0), text: String(rp.replied_text || ''), type: Number(rp.replied_type || 2) } : undefined,
     mentions: mn && Array.isArray(mn.user_ids) ? mn.user_ids.map(String) : undefined
   };
@@ -166,6 +170,12 @@ async function history(id, email) {
   const ms = ((f && f.by.get(id)) || []).map(rowOf).sort((x, y) => x.id - y.id);
   let me = String(a.uid || '');
   if (!me) { try { const p = await mt.profile(a.token, undefined, a.device); me = String((p && p.data && p.data.id) || ''); if (me) a.uid = me; } catch {} }
+  // fill in each sender's name and picture from the member list (cached), so no one shows as a bare id
+  try {
+    const mm = await members(id, email); const map = {};
+    for (const u of (mm.items || [])) map[u.id] = u;
+    for (const r of ms) { const u = map[r.from]; if (u) { if (!r.name) r.name = u.name; if (!r.senderImage) r.senderImage = u.image; } }
+  } catch {}
   return { id, account: a.email, me, messages: ms.slice(-200), at: Date.now(), live: Boolean(f && f.at) };
 }
 

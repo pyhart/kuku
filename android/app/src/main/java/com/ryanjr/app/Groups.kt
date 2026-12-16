@@ -45,7 +45,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.background
-import androidx.compose.material.icons.rounded.CardGiftcard
+import androidx.compose.ui.res.painterResource
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Share
@@ -269,7 +269,7 @@ private fun DropBoxScreen(convId: String, email: String, close: () -> Unit) {
     Screen("Drop a gift box", onBack = close, profile = false) {
         item {
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Brush.verticalGradient(listOf(Color(0xFF8B5CF6), Color(0xFF6D28D9)))).padding(22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Icon(Icons.Rounded.CardGiftcard, null, tint = Color.White, modifier = Modifier.size(46.dp))
+                Icon(painterResource(R.drawable.ic_gift), null, tint = Color.White, modifier = Modifier.size(56.dp))
                 Spacer(Modifier.height(10.dp))
                 Text(if (amt > 0) "$amt points" else "Gift box", style = MaterialTheme.typography.headlineSmall, color = Color.White)
                 Text((if (cnt > 0) "$cnt people" else "set the people") + "  ·  " + (if (lucky) "Random" else "Equal"), style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.9f))
@@ -277,7 +277,7 @@ private fun DropBoxScreen(convId: String, email: String, close: () -> Unit) {
                 if (desc.isNotBlank()) { Spacer(Modifier.height(8.dp)); Text(desc, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.9f), maxLines = 2, overflow = TextOverflow.Ellipsis) }
             }
             Spacer(Modifier.height(18.dp))
-            OutlinedTextField(amount, { v -> amount = v.filter { it.isDigit() } }, Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(16.dp), label = { Text("Total points") }, leadingIcon = { Icon(Icons.Rounded.CardGiftcard, null, tint = Color(0xFF8B5CF6)) })
+            OutlinedTextField(amount, { v -> amount = v.filter { it.isDigit() } }, Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(16.dp), label = { Text("Total points") }, leadingIcon = { Icon(painterResource(R.drawable.ic_gift), null, tint = Color(0xFF8B5CF6)) })
             Spacer(Modifier.height(12.dp))
             OutlinedTextField(count, { v -> count = v.filter { it.isDigit() } }, Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(16.dp), label = { Text("How many people") })
             Spacer(Modifier.height(12.dp))
@@ -899,7 +899,7 @@ private fun ChatPage(id: String, name: String, image: String, email: String, cho
                             Spacer(Modifier.width(8.dp))
                         } else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             IconButton({ pick.launch("image/*") }) { Icon(Icons.Rounded.AttachFile, "Picture") }
-                            IconButton({ dropOpen = true }) { Icon(Icons.Rounded.CardGiftcard, "Drop a gift box", tint = Color(0xFF8B5CF6)) }
+                            IconButton({ dropOpen = true }) { Icon(painterResource(R.drawable.ic_gift), "Drop a gift box", tint = Color(0xFF8B5CF6)) }
                             OutlinedTextField(text, { text = it }, Modifier.weight(1f), singleLine = true, shape = RoundedCornerShape(24.dp), placeholder = { Text("Message") },
                                 colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Color.Transparent, unfocusedBorderColor = Color.Transparent))
                         }
@@ -965,7 +965,8 @@ private fun ChatPage(id: String, name: String, image: String, email: String, cho
                 val mine = ownUid.isNotBlank() && m.optString("from") == ownUid
                 val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
                 val sender = byId[m.optString("from")]
-                val nm = sender?.optString("name").orEmpty().ifBlank { m.optString("from").takeLast(6) }
+                val nm = m.optString("name").ifBlank { sender?.optString("name").orEmpty() }.ifBlank { "User" }
+                val senderImg = m.optString("senderImage").ifBlank { sender?.optString("image").orEmpty() }
                 if (type != 2 && type != 3 && type != 5 && type != 7) {
                     val note = m.optString("text").ifBlank { m.optString("sub") }
                     if (note.isNotBlank()) Box(Modifier.fillMaxWidth().padding(vertical = 4.dp), contentAlignment = Alignment.Center) {
@@ -984,10 +985,10 @@ private fun ChatPage(id: String, name: String, image: String, email: String, cho
                         Row(
                             Modifier.align(if (mine) Alignment.CenterEnd else Alignment.CenterStart).offset { IntOffset(shift.roundToInt(), 0) }
                                 .pointerInput(Unit) { detectHorizontalDragGestures(onDragEnd = { if (drag > 110f) replyTo = m; drag = 0f }, onDragCancel = { drag = 0f }) { _, amount -> drag = (drag + amount).coerceIn(0f, 150f) } }
-                                .pointerInput(Unit) { detectTapGestures(onLongPress = { menu = true }) },
+                                .pointerInput(type) { detectTapGestures(onLongPress = { menu = true }, onTap = { if (type == 7) { val b = m.optLong("box"); if (b != 0L) claimBox(b) } }) },
                             verticalAlignment = Alignment.Top,
                         ) {
-                            if (!mine) { Box(Modifier.clip(CircleShape).clickable { val fid = m.optString("from"); if (fid.isNotBlank()) onProfile(fid, nm) }) { Avatar(sender?.optString("image"), nm, 36.dp) }; Spacer(Modifier.width(8.dp)) }
+                            if (!mine) { Box(Modifier.clip(CircleShape).clickable { val fid = m.optString("from"); if (fid.isNotBlank()) onProfile(fid, nm) }) { Avatar(senderImg, nm, 36.dp) }; Spacer(Modifier.width(8.dp)) }
                             Column(horizontalAlignment = if (mine) Alignment.End else Alignment.Start) {
                                 if (!mine) Text(nm, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 4.dp, bottom = 2.dp).widthIn(max = 240.dp))
                                 Surface(shape = RoundedCornerShape(topStart = if (mine) 18.dp else 4.dp, topEnd = if (mine) 4.dp else 18.dp, bottomStart = 18.dp, bottomEnd = 18.dp), color = bubble, modifier = Modifier.widthIn(max = 290.dp)) {
@@ -1017,7 +1018,8 @@ private fun ChatPage(id: String, name: String, image: String, email: String, cho
                                                     .padding(14.dp, 12.dp).widthIn(min = 170.dp),
                                             ) {
                                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                                    Icon(Icons.Rounded.CardGiftcard, null, tint = Color.White); Spacer(Modifier.width(10.dp))
+                                                    Box(Modifier.size(42.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) { Icon(painterResource(R.drawable.ic_gift), null, tint = Color.White, modifier = Modifier.size(26.dp)) }
+                                                    Spacer(Modifier.width(12.dp))
                                                     Column(Modifier.weight(1f)) {
                                                         Text(m.optString("sub").ifBlank { "Gift box" }, style = MaterialTheme.typography.titleSmall, color = Color.White)
                                                         Text(when { got != null && got > 0 -> "You got $got points"; got == -1 -> "Opening…"; got != null -> "Opened"; else -> m.optString("text").ifBlank { "Tap to open" } }, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.9f))
