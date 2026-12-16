@@ -97,6 +97,59 @@ fun FeedScreen(openProfile: (String, String) -> Unit, search: () -> Unit, write:
     }
 }
 
+/** Moments search: hashtags and people. Tap a hashtag to browse its posts, tap a person to open them. */
+@Composable
+fun MomentsSearchScreen(openProfile: (String, String) -> Unit, back: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var q by remember { mutableStateOf("") }
+    var kind by remember { mutableStateOf("tags") }
+    var tags by remember { mutableStateOf(listOf<JSONObject>()) }
+    var people by remember { mutableStateOf(listOf<JSONObject>()) }
+    var hot by remember { mutableStateOf(listOf<JSONObject>()) }
+    var picked by remember { mutableStateOf<JSONObject?>(null) }
+    var posts by remember { mutableStateOf(listOf<JSONObject>()) }
+    var busy by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { try { hot = Api.get("/api/people/topics").arr("items") } catch (_: ApiError) {} }
+    fun run() {
+        val w = q.trim()
+        scope.launch {
+            if (kind == "tags") { tags = if (w.isBlank()) emptyList() else try { Api.get("/api/people/topics?word=" + Api.enc(w)).arr("items") } catch (_: ApiError) { emptyList() } }
+            else { people = if (w.isBlank()) emptyList() else try { Api.get("/api/people/search?q=" + Api.enc(w) + "&scope=all").arr("items") } catch (_: ApiError) { emptyList() } }
+        }
+    }
+    LaunchedEffect(kind) { run() }
+    fun open(t: JSONObject) { picked = t; busy = true; posts = emptyList(); scope.launch { posts = try { Api.get("/api/people/topic/posts?id=" + Api.enc(t.optString("id"))).arr("items") } catch (_: ApiError) { emptyList() }; busy = false } }
+
+    val tag = picked
+    if (tag != null) {
+        Screen("# " + tag.optString("name"), { picked = null }) {
+            if (busy && posts.isEmpty()) item { Text("Loading", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)) }
+            else if (posts.isEmpty()) item { Text("No posts yet", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)) }
+            items(posts.size) { k -> PostCard(posts[k], openProfile); Spacer(Modifier.height(8.dp)) }
+        }
+        return
+    }
+    Screen("Search moments", back) {
+        item { SearchField(q, { q = it }, { run() }, hint = "Hashtags or people"); Spacer(Modifier.height(10.dp)) }
+        item {
+            val opts = listOf("tags" to "Hashtags", "people" to "People")
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                opts.forEachIndexed { i, (k, l) -> SegmentedButton(kind == k, { kind = k }, SegmentedButtonDefaults.itemShape(i, opts.size), icon = {}) { Text(l, maxLines = 1) } }
+            }
+            Spacer(Modifier.height(10.dp))
+        }
+        if (kind == "tags") {
+            val shown = if (q.isBlank()) hot else tags
+            if (q.isBlank() && shown.isNotEmpty()) item { Text("Popular", Modifier.padding(start = 4.dp, bottom = 6.dp), style = MaterialTheme.typography.titleSmall) }
+            if (shown.isEmpty()) item { Text(if (q.isBlank()) "Loading" else "No hashtags found", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(12.dp)) }
+            items(shown.size) { k -> val t = shown[k]; Seg(k, shown.size, { open(t) }, card = true) { Text("#", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleMedium); Spacer(Modifier.width(10.dp)); Text(t.optString("name"), Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis) } }
+        } else {
+            if (people.isEmpty()) item { Text(if (q.isBlank()) "Type a name to find people" else "No people found", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(12.dp)) }
+            items(people.size) { k -> val u = people[k]; Seg(k, people.size, { openProfile(u.optString("id"), u.optString("name")) }, card = true) { Avatar(u.optString("image"), u.optString("name"), 42.dp); Spacer(Modifier.width(12.dp)); Column(Modifier.weight(1f)) { Text(u.optString("name"), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall); val s = u.optString("sub"); if (s.isNotBlank()) Text(s, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall) } } }
+        }
+    }
+}
+
 /** Search: the hot words as chips, then the matching books. */
 @Composable
 fun SearchScreen(back: () -> Unit) {

@@ -109,7 +109,8 @@ fun Root() {
             composable("create") { CreateScreen { nav.popBackStack() } }
             composable("history") { HistoryScreen { nav.popBackStack() } }
             composable("settings") { SettingsScreen(open = { nav.navigate("set/$it") }, me = { nav.navigate("me") }, back = { nav.popBackStack() }) }
-            composable("feed") { FeedScreen(openProfile = { id, name -> nav.navigate("profile/${Uri.encode(id)}/${Uri.encode(name)}") }, search = { nav.navigate("search") }, write = { nav.navigate("newpost") }) }
+            composable("feed") { FeedScreen(openProfile = { id, name -> nav.navigate("profile/${Uri.encode(id)}/${Uri.encode(name)}") }, search = { nav.navigate("momentsearch") }, write = { nav.navigate("newpost") }) }
+            composable("momentsearch") { MomentsSearchScreen(openProfile = { id, name -> nav.navigate("profile/${Uri.encode(id)}/${Uri.encode(name)}") }, back = { nav.popBackStack() }) }
             composable("newpost") { NewPostScreen { nav.popBackStack() } }
             composable("post") { PostDetailScreen({ nav.popBackStack() }) { id, name -> nav.navigate("profile/${Uri.encode(id)}/${Uri.encode(name)}") } }
             composable("library") { LibraryScreen { nav.popBackStack() } }

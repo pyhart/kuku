@@ -229,8 +229,15 @@ fun SearchField(value: String, onChange: (String) -> Unit, onGo: () -> Unit, hin
 }
 
 @Composable
-fun rememberPoll(path: String, ms: Long = 1500): State<JSONObject?> = produceState<JSONObject?>(null, path) {
-    while (true) { try { value = Api.get(path) } catch (_: Exception) {}; delay(ms) }
+// Keeps the last answer per path in memory, so returning to a screen shows it at once with no blank
+// flash, and the list only changes when the data actually changed (new items just appear in place).
+private val pollCache = java.util.concurrent.ConcurrentHashMap<String, JSONObject>()
+@Composable
+fun rememberPoll(path: String, ms: Long = 1500): State<JSONObject?> = produceState<JSONObject?>(pollCache[path], path) {
+    while (true) {
+        try { val v = Api.get(path); if (v.toString() != value?.toString()) { pollCache[path] = v; value = v } } catch (_: Exception) {}
+        delay(ms)
+    }
 }
 
 @Composable

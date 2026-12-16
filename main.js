@@ -165,6 +165,11 @@ async function posts(id, page) {
     : await call('/api/post/feeds', { page: String(page || 0) });
   return { items: (Array.isArray(d.data) ? d.data : []).map(postOf), next: d.next_page || 0 };
 }
+// Posts under one hashtag (topic). defined_type: new, hot, recommend or excellent.
+async function topicPosts(id, type, page) {
+  const d = await call('/api/post/list', { topic_id: String(id), defined_type: String(type || 'new'), page: String(page || 0) });
+  return { items: (Array.isArray(d.data) ? d.data : []).map(postOf), next: d.next_page || 0 };
+}
 // Search books and the hot words shown under the search box.
 async function find(word, page) {
   const d = await call('/api/v2/mangatoon-api/search/list', { word: String(word), type: '0', page: String(page || 0) });
@@ -381,4 +386,4 @@ async function comments(contentId, episodeId, page = 0) {
   return withToken((tk, dev) => mt.listComments(tk, contentId, episodeId, page)).then((r) => (Array.isArray(r) ? r : []));
 }
 
-module.exports = { notices, postComments, commentReplies, writeComment, likeComment, stored: () => (main && main.token ? main : null), setSessionProvider, comments, syncFromCloud, login, logout, status, updateProfile, isMain, emailOf, search, searchAuthors, userInfo, works, createPost, deletePost, topics, library, likePost, blockUser, language, setLanguage, posts, find, hotWords, userList, buildMembers, membersStatus, plain };
+module.exports = { notices, postComments, commentReplies, writeComment, likeComment, stored: () => (main && main.token ? main : null), setSessionProvider, comments, syncFromCloud, login, logout, status, updateProfile, isMain, emailOf, search, searchAuthors, userInfo, works, createPost, deletePost, topics, library, likePost, blockUser, language, setLanguage, posts, topicPosts, find, hotWords, userList, buildMembers, membersStatus, plain };

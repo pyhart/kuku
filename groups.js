@@ -140,6 +140,25 @@ const rowOf = (m) => {
   };
 };
 
+// Every message where this account's own id is in mentioned_info, across all joined groups, from the live
+// feed the server already keeps, so mentions show without opening each chat first.
+async function mentions(email) {
+  const a = pick(email ? [email] : 'all'); if (!a) throw new Error('That account is not logged in.');
+  await Promise.race([feedAdvance(a), new Promise((r) => setTimeout(r, 30000))]).catch(() => {});
+  let me = String(a.uid || '');
+  if (!me) { try { const p = await mt.profile(a.token, undefined, a.device); me = String((p && p.data && p.data.id) || ''); if (me) a.uid = me; } catch {} }
+  const f = feeds.get(a.email); const out = [];
+  if (f && me) f.by.forEach((arr, id) => {
+    for (const m of arr) {
+      const x = extraOf(m); const mn = x.mentioned_info;
+      const ids = mn && Array.isArray(mn.user_ids) ? mn.user_ids.map(String) : [];
+      if (ids.includes(me) && String(m.from_user_id) !== me) out.push({ conv: id, id: Number(m.message_id || 0), at: Number(m.created_at || 0), text: String(m.title || ''), from: String(m.from_user_id || '') });
+    }
+  });
+  out.sort((x, y) => y.at - x.at);
+  return { account: a.email, me, items: out.slice(0, 200) };
+}
+
 async function history(id, email) {
   const a = pick(email ? [email] : 'all'); if (!a) throw new Error('That account is not logged in.');
   await Promise.race([feedAdvance(a), new Promise((r) => setTimeout(r, 30000))]).catch(() => {});
@@ -310,4 +329,49 @@ async function config(id, fields, email) {
   bust(a, id); return okOr(r, 'change');
 }
 
-module.exports = { stopJoin, members, warm, conversations, image, voice, notices, review, setAccountProvider, list, startJoin, jobStatus, history, send, retract, kick, setAdmin, quit, sticky, config };
+// ---- Gift (treasure) boxes ----
+const boxVal = (txt) => { const m = /(\d+)/.exec(String(txt == null ? '' : txt)); return m ? Number(m[1]) : 0; };
+
+// Counts and who took how much. A lucky-packet: total_amount split across total_count slots, type 1 random, 2 equal.
+async function boxInfo(id, email) {
+  const a = pick(email ? [email] : 'all'); if (!a) throw new Error('That account is not logged in.');
+  const r = await call(a, '/api/treasureBox/detail', { id: String(id), page: '0' });
+  if (r.status !== 'success') throw new Error(String(r.message || 'Box not found.'));
+  const d = r.data || {};
+  const records = (Array.isArray(d.records) ? d.records : []).map((x) => ({
+    value: boxVal(x.value != null ? x.value : x.amount),
+    at: Number(x.created_at || 0),
+    name: String(x.nickname || x.user_name || x.name || ''),
+    uid: String(x.user_id || x.uid || ''),
+    image: String(x.image_url || x.avatar || '').replace(/^http:\/\//, 'https://'),
+  })).sort((p, q) => q.at - p.at);
+  const taken = records.reduce((s, x) => s + x.value, 0);
+  return { id: String(id), total: Number(d.total_count || 0), opened: Number(d.opened_count || 0), amount: boxVal(d.total_amount != null ? d.total_amount : d.amount), taken, type: Number(d.type || 0), desc: String(d.desc || d.title || ''), records };
+}
+
+// Take a box with the chosen account and auto-claim it (open, then receive). Returns the value won.
+async function openBox(id, convId, email) {
+  const a = pick(email ? [email] : 'all'); if (!a) throw new Error('That account is not logged in.');
+  const r = await call(a, '/api/treasureBox/open', {}, `id=${encodeURIComponent(String(id))}&conversation_id=${encodeURIComponent(String(convId || ''))}`);
+  if (r.status !== 'success') throw new Error(String(r.message || 'Could not open the box.'));
+  call(a, '/api/treasureBox/receiveRewards', {}, '').catch(() => {});
+  let value = 0;
+  try { const d = await call(a, '/api/treasureBox/detail', { id: String(id), page: '0' }); const rec = ((d.data && d.data.records) || []).slice().sort((x, y) => Number(y.created_at || 0) - Number(x.created_at || 0))[0]; value = boxVal(rec && rec.value); } catch {}
+  bust(a, convId); return { ok: true, value };
+}
+
+// Drop (create) a box in a group. type 1 = random (lucky) split, 2 = equal. Spends the account's coins.
+async function dropBox(convId, amount, count, type, desc, email) {
+  const a = pick(email ? [email] : 'all'); if (!a) throw new Error('That account is not logged in.');
+  const r = await call(a, '/api/treasureBox/send', { conversation_id: String(convId), total_amount: String(amount), total_count: String(count), type: String(type || 1), desc: String(desc || '') });
+  bust(a, convId); return okOr(r, 'gift box');
+}
+
+// Change the "thank you for the gift box" message after taking one.
+async function thankBox(convId, boxId, content, email) {
+  const a = pick(email ? [email] : 'all'); if (!a) throw new Error('That account is not logged in.');
+  const r = await call(a, '/api/treasureBox/sendThankYouMessage', { conversation_id: String(convId), treasure_box_id: String(boxId), content: String(content || '') });
+  bust(a, convId); return okOr(r, 'thank you');
+}
+
+module.exports = { stopJoin, members, warm, conversations, image, voice, notices, review, setAccountProvider, list, startJoin, jobStatus, history, mentions, send, retract, kick, setAdmin, quit, sticky, config, boxInfo, openBox, dropBox, thankBox };

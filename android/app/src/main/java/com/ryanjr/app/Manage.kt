@@ -119,6 +119,11 @@ fun AccountDialog(a: JSONObject, close: () -> Unit) {
     var err by remember { mutableStateOf("") }
     var image by remember { mutableStateOf("") }
     var imageName by remember { mutableStateOf("") }
+    var owner by remember { mutableStateOf(a.optString("owner")) }
+    var users by remember { mutableStateOf(listOf<JSONObject>()) }
+    var ownerMenu by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { if (Access.admin) try { users = Api.get("/api/users").arr("users") } catch (_: ApiError) {} }
+    fun assignTo(uid: String) { scope.launch { try { Api.post("/api/accounts/assign", obj("emails" to org.json.JSONArray(listOf(a.optString("email"))), "user" to uid)); owner = uid; toast(ctx, if (uid.isBlank()) "Back to admin pool" else "Given to $uid") } catch (e: ApiError) { err = e.message ?: "" } } }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) try {
             image = Base64.encodeToString(ctx.contentResolver.openInputStream(uri)!!.use { it.readBytes() }, Base64.NO_WRAP); imageName = "picture.jpg"
@@ -129,6 +134,16 @@ fun AccountDialog(a: JSONObject, close: () -> Unit) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(name, { name = it.take(30) }, singleLine = true, label = { Text("Name") })
                 OutlinedButton({ pick.launch("image/*") }) { Icon(Icons.Rounded.Image, null); Spacer(Modifier.width(8.dp)); Text(if (image.isBlank()) "Choose a picture" else "Picture chosen") }
+                if (Access.admin) {
+                    val ownerLabel = if (owner.isBlank()) "Admin (shared)" else owner
+                    Box {
+                        OutlinedButton({ ownerMenu = true }, Modifier.fillMaxWidth()) { Icon(Icons.Rounded.Person, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Owner: $ownerLabel", maxLines = 1) }
+                        DropdownMenu(ownerMenu, { ownerMenu = false }) {
+                            DropdownMenuItem({ Text("Admin (shared)") }, { ownerMenu = false; assignTo("") })
+                            users.filter { it.optString("role") != "admin" }.forEach { u -> DropdownMenuItem({ Text(u.optString("id")) }, { ownerMenu = false; assignTo(u.optString("id")) }) }
+                        }
+                    }
+                }
                 ErrorLine(err)
             }
         },
@@ -282,11 +297,12 @@ fun HistoryScreen(back: (() -> Unit)? = null) {
 fun MeScreen(back: (() -> Unit)?, openList: (String) -> Unit = {}, go: (String) -> Unit = {}, startEdit: Boolean = false) {
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
-    var main by remember { mutableStateOf<JSONObject?>(null) }
+    // Start from the last saved copy so the profile shows at once and never blinks when nothing changed.
+    var main by remember { mutableStateOf<JSONObject?>(runCatching { JSONObject(Api.prefs.getString("mine_main", "") ?: "") }.getOrNull()) }
     var sess by remember { mutableStateOf<JSONObject?>(null) }
     var prof by remember { mutableStateOf<JSONObject?>(null) }
     var hist by remember { mutableStateOf(listOf<JSONObject>()) }
-    var people by remember { mutableIntStateOf(0) }
+    var people by remember { mutableIntStateOf(Api.prefs.getInt("mine_people", 0)) }
     var myInfo by remember(Me.uid) { mutableStateOf<JSONObject?>(runCatching { JSONObject(Api.prefs.getString("mine_info_" + Me.uid, "") ?: "") }.getOrNull()) }
     var token by remember { mutableStateOf("") }
     var loginDlg by remember { mutableStateOf(false) }
@@ -297,8 +313,8 @@ fun MeScreen(back: (() -> Unit)?, openList: (String) -> Unit = {}, go: (String) 
     var outAsk by remember { mutableStateOf(false) }
     var sessOut by remember { mutableStateOf(false) }
     fun load() = scope.launch {
-        try { main = Api.get("/api/main") } catch (_: ApiError) {}
-        try { people = Api.get("/api/people/members").optInt("people") } catch (_: ApiError) {}
+        try { main = Api.get("/api/main").also { Api.prefs.edit().putString("mine_main", it.toString()).apply() } } catch (_: ApiError) {}
+        try { people = Api.get("/api/people/members").optInt("people").also { Api.prefs.edit().putInt("mine_people", it).apply() } } catch (_: ApiError) {}
         Me.refresh()
         if (Me.uid.isNotBlank()) try { val fresh = Api.get("/api/people/user?id=" + Api.enc(Me.uid)); myInfo = fresh; Api.prefs.edit().putString("mine_info_" + Me.uid, fresh.toString()).apply() } catch (_: ApiError) {}
         try { hist = Api.get("/api/history").arr("items") } catch (_: ApiError) {}

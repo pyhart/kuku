@@ -216,19 +216,20 @@ function stopLogin() { stopFlag = true; queue = []; }
 
 /* ----------------------------------------------------------------- public API */
 
-function addMany(list) {
+function addMany(list, owner) {
   let added = 0;
   let updated = 0;
   for (const item of list) {
     const found = accounts.find((a) => norm(a.email) === norm(item.email));
     if (found) {
+      if (owner && !found.owner) found.owner = owner;
       if (found.password !== item.password) {
         found.password = item.password;
         if (!found.primary) { found.status = 'pending'; found.token = ''; }
         updated++;
       }
     } else if (accounts.length < MAX_ACCOUNTS) {
-      accounts.push({ email: item.email, password: item.password, status: 'pending', reason: '', label: '', detail: '' });
+      accounts.push({ email: item.email, password: item.password, status: 'pending', reason: '', label: '', detail: '', ...(owner ? { owner } : {}) });
       added++;
     }
   }
@@ -249,7 +250,7 @@ function madeFrom(device, extra, at) {
   };
 }
 
-async function addCreated({ email, password, token, uid, device, made }) {
+async function addCreated({ email, password, token, uid, device, made, owner }) {
   let nickname = '';
   try {
     const p = await mt.profile(token, undefined, device);
@@ -261,7 +262,8 @@ async function addCreated({ email, password, token, uid, device, made }) {
   Object.assign(a, {
     password, token, uid: uid || '', nickname, device,
     status: 'ok', reason: '', label: '', detail: '', at: Date.now(), created: true,
-    made: madeFrom(device, made, Date.now())
+    made: madeFrom(device, made, Date.now()),
+    ...(owner && !a.owner ? { owner } : {})
   });
   save();
   return a;
@@ -291,13 +293,23 @@ async function editProfile(email, { nickname, image, imageName, agent } = {}) {
   return { ok: true, nickname: a.nickname || '', image_url: fields.image_url || '' };
 }
 
-function remove(scope) {
+// Admin only: hand one or more accounts to a user (owner = user id), or clear owner (back to the admin pool).
+function assign(emails, owner) {
+  const set = new Set((Array.isArray(emails) ? emails : [emails]).map(norm));
+  let n = 0;
+  for (const a of accounts) if (set.has(norm(a.email)) && !a.primary) { if (owner) a.owner = String(owner); else delete a.owner; n++; }
+  if (n) save();
+  return n;
+}
+
+function remove(scope, owner) {
   const before = accounts.length;
+  const keepByOwner = (a) => !owns(a, owner);   // a non-admin may only remove their own accounts
   if (Array.isArray(scope)) {
     const set = new Set(scope.map(norm));
-    accounts = accounts.filter((a) => a.primary || !set.has(norm(a.email)));
-  } else if (scope === 'failed') accounts = accounts.filter((a) => a.primary || a.status !== 'failed');
-  else if (scope === 'all') accounts = accounts.filter((a) => a.primary);
+    accounts = accounts.filter((a) => a.primary || keepByOwner(a) || !set.has(norm(a.email)));
+  } else if (scope === 'failed') accounts = accounts.filter((a) => a.primary || keepByOwner(a) || a.status !== 'failed');
+  else if (scope === 'all') accounts = accounts.filter((a) => a.primary || keepByOwner(a));
   save();
   return before - accounts.length;
 }
@@ -308,17 +320,22 @@ function exportText() {
   return accounts.filter((a) => a.email && a.password && !a.primary).map((a) => `${a.email}:${a.password}`).join(String.fromCharCode(10)) + String.fromCharCode(10);
 }
 
-function summary() {
+// Which accounts a given app user may see. owner null = the admin, who sees every account.
+const owns = (a, owner) => !owner || a.owner === owner;
+function ownerOf(email) { const a = accounts.find((x) => norm(x.email) === norm(email)); return a ? (a.owner || '') : ''; }
+
+function summary(owner) {
   syncPrimary();
   const reasons = {};
   let okN = 0, failN = 0, pendingN = 0;
   for (const a of accounts) {
+    if (!owns(a, owner)) continue;
     if (a.status === 'ok') okN++;
     else if (a.status === 'failed') { failN++; reasons[a.label || 'Unknown'] = (reasons[a.label || 'Unknown'] || 0) + 1; }
     else pendingN++;
   }
   return {
-    total: accounts.length,
+    total: accounts.filter((a) => owns(a, owner)).length,
     active: okN,
     failed: failN,
     pending: pendingN,
@@ -327,9 +344,9 @@ function summary() {
   };
 }
 
-// What the UI may see: never the password or the token.
-function view() {
-  return accounts.map((a) => ({
+// What the UI may see: never the password or the token. owner null = the admin, who sees every account.
+function view(owner) {
+  return accounts.filter((a) => owns(a, owner)).map((a) => ({
     email: a.email,
     nickname: a.nickname || '',
     uid: a.uid || '',
@@ -338,15 +355,16 @@ function view() {
     label: a.label || '',
     detail: a.detail || '',
     hasPassword: Boolean(a.password),
+    owner: a.owner || '',
     made: a.made || (a.device ? madeFrom(a.device, null, a.at) : null)
   }));
 }
 
-function usable(emails, includeGrabOnly) {
+function usable(emails, includeGrabOnly, owner) {
   syncPrimary();
   const set = Array.isArray(emails) && emails.length ? new Set(emails.map(norm)) : null;
   const mainLib = require('./main');   // the main account is only for lookups: never used for views, likes, follows or comments
-  return accounts.filter((a) => a.status === 'ok' && a.token && !mainLib.isMain(a.email) && (includeGrabOnly || !require('./grabber').isNoWorker(a.email)) && (!set || set.has(norm(a.email))));
+  return accounts.filter((a) => a.status === 'ok' && a.token && !mainLib.isMain(a.email) && owns(a, owner) && (includeGrabOnly || !require('./grabber').isNoWorker(a.email)) && (!set || set.has(norm(a.email))));
 }
 
 // One stored account by email, the main one included, when it has a token or a saved password to sign in with.
@@ -363,10 +381,10 @@ function credsOf(email) {
 // The account that was only the signed-in session becomes a normal stored account, so switching away does not delete it.
 function demotePrimary() { accounts.forEach((a) => { if (a.primary) a.primary = false; }); save(); }
 
-function everyone() {
+function everyone(owner) {
   syncPrimary();
   const mainLib = require('./main');
-  return accounts.filter((x) => !mainLib.isMain(x.email)).map((x) => ({ email: x.email, uid: String(x.uid || ''), nickname: x.nickname || '', image: x.image || '', ready: x.status === 'ok' && !!x.token }));
+  return accounts.filter((x) => !mainLib.isMain(x.email) && owns(x, owner)).map((x) => ({ email: x.email, uid: String(x.uid || ''), nickname: x.nickname || '', image: x.image || '', ready: x.status === 'ok' && !!x.token }));
 }
 
 syncPrimary();
@@ -397,4 +415,4 @@ async function refreshProfiles(maxAge = 3 * 86400000) {
 }
 setTimeout(() => { refreshProfiles(); setInterval(() => refreshProfiles(), 6 * 3600000); }, 90000).unref();
 
-module.exports = { byEmail, relogin, credsOf, demotePrimary, refreshProfiles, everyone, exportText, editProfile, randomName, syncFromCloud, parseText, addMany, addCreated, remove, startLogin, stopLogin, summary, view, usable, classify };
+module.exports = { byEmail, relogin, credsOf, demotePrimary, refreshProfiles, everyone, ownerOf, assign, exportText, editProfile, randomName, syncFromCloud, parseText, addMany, addCreated, remove, startLogin, stopLogin, summary, view, usable, classify };

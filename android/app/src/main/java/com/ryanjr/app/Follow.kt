@@ -260,6 +260,10 @@ fun FavsScreen(back: () -> Unit, open: (String, String) -> Unit) {
 }
 
 @Composable
+/** A book handed over from the Books tab so the comment screen opens straight on it. */
+object CommentTarget { var book: JSONObject? = null }
+
+@Composable
 fun CommentScreen(back: () -> Unit) {
     val scope = rememberCoroutineScope()
     val ctx = androidx.compose.ui.platform.LocalContext.current
@@ -271,6 +275,7 @@ fun CommentScreen(back: () -> Unit) {
     var err by remember { mutableStateOf("") }
     var confirm by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { try { presets = Api.get("/api/presets").strs("items").joinToString("\n") } catch (_: ApiError) {} }
+    LaunchedEffect(Unit) { CommentTarget.book?.let { book.picked = it; CommentTarget.book = null } }
     val p = book.picked
     LaunchedEffect(p) {
         comments = emptyList(); replyTo = null

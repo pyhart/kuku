@@ -2,6 +2,7 @@ package com.ryanjr.app
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.rounded.AlternateEmail
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PersonRemove
@@ -39,6 +40,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.animation.animateContentSize
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -252,6 +254,103 @@ private fun scanMentions(email: String, names: Map<String, Pair<String, String>>
     return out.sortedByDescending { it.optLong("at") }
 }
 
+// A full screen to drop a gift box: a live purple preview, then the amount, people, split and message.
+@Composable
+private fun DropBoxScreen(convId: String, email: String, close: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
+    var amount by remember { mutableStateOf("") }
+    var count by remember { mutableStateOf("") }
+    var lucky by remember { mutableStateOf(true) }
+    var desc by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    val amt = amount.toIntOrNull() ?: 0; val cnt = count.toIntOrNull() ?: 0
+    BackHandler { close() }
+    Screen("Drop a gift box", onBack = close, profile = false) {
+        item {
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Brush.verticalGradient(listOf(Color(0xFF8B5CF6), Color(0xFF6D28D9)))).padding(22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(Icons.Rounded.CardGiftcard, null, tint = Color.White, modifier = Modifier.size(46.dp))
+                Spacer(Modifier.height(10.dp))
+                Text(if (amt > 0) "$amt points" else "Gift box", style = MaterialTheme.typography.headlineSmall, color = Color.White)
+                Text((if (cnt > 0) "$cnt people" else "set the people") + "  ·  " + (if (lucky) "Random" else "Equal"), style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.9f))
+                if (amt > 0 && cnt > 0 && !lucky) Text("${amt / cnt} each", style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.85f))
+                if (desc.isNotBlank()) { Spacer(Modifier.height(8.dp)); Text(desc, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.9f), maxLines = 2, overflow = TextOverflow.Ellipsis) }
+            }
+            Spacer(Modifier.height(18.dp))
+            OutlinedTextField(amount, { v -> amount = v.filter { it.isDigit() } }, Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(16.dp), label = { Text("Total points") }, leadingIcon = { Icon(Icons.Rounded.CardGiftcard, null, tint = Color(0xFF8B5CF6)) })
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(count, { v -> count = v.filter { it.isDigit() } }, Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(16.dp), label = { Text("How many people") })
+            Spacer(Modifier.height(12.dp))
+            Text("How it splits", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp, bottom = 6.dp))
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                SegmentedButton(lucky, { lucky = true }, SegmentedButtonDefaults.itemShape(0, 2)) { Text("Random (lucky)", maxLines = 1) }
+                SegmentedButton(!lucky, { lucky = false }, SegmentedButtonDefaults.itemShape(1, 2)) { Text("Equal", maxLines = 1) }
+            }
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(desc, { desc = it }, Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(16.dp), label = { Text("Message (optional)") })
+            Spacer(Modifier.height(18.dp))
+            Button({
+                if (amt <= 0 || cnt <= 0) { toast(ctx, "Enter points and people"); return@Button }
+                busy = true
+                scope.launch {
+                    try { Api.post("/api/groups/box/drop", obj("conv" to convId, "amount" to amt, "count" to cnt, "type" to (if (lucky) 1 else 2), "desc" to desc, "email" to email)); toast(ctx, "Gift box dropped"); close() }
+                    catch (e: ApiError) { busy = false; toast(ctx, e.message ?: "Could not drop the box") }
+                }
+            }, Modifier.fillMaxWidth().height(52.dp), enabled = !busy, shape = RoundedCornerShape(16.dp)) { Text(if (busy) "Dropping…" else "Drop gift box", style = MaterialTheme.typography.titleMedium) }
+            Spacer(Modifier.height(10.dp))
+            Text("Random gives each person a random share; equal splits it the same. Uses this account's coins.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+// Who took the box and how much, with the totals, and a thank-you you can word yourself.
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun BoxDetailsSheet(info: JSONObject?, boxId: Long, convId: String, email: String, close: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
+    var thanks by remember { mutableStateOf("Thank you for the gift box") }
+    var sending by remember { mutableStateOf(false) }
+    ModalBottomSheet(close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp).imePadding()) {
+            Text("Gift box", style = MaterialTheme.typography.titleLarge)
+            if (info == null) { Text("Loading…", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 12.dp)); return@Column }
+            Text("${info.optInt("opened")} of ${info.optInt("total")} taken   ·   ${info.optInt("taken")} of ${info.optInt("amount")} points", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp, bottom = 10.dp))
+            val recs = info.optJSONArray("records")
+            androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 300.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (recs == null || recs.length() == 0) item { Text("No one has taken it yet.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                else items(recs.length()) { k ->
+                    val r = recs.getJSONObject(k)
+                    Seg(k, recs.length()) {
+                        Avatar(r.optString("image"), r.optString("name"), 36.dp); Spacer(Modifier.width(12.dp))
+                        Text(r.optString("name").ifBlank { "Someone" }, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("${r.optInt("value")} pts", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(thanks, { thanks = it.take(500) }, Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(16.dp), label = { Text("Thank-you message") })
+            Spacer(Modifier.height(8.dp))
+            Button({
+                if (thanks.isBlank()) return@Button
+                sending = true
+                scope.launch { try { Api.post("/api/groups/box/thank", obj("conv" to convId, "box" to boxId, "content" to thanks, "email" to email)); toast(ctx, "Thanks sent"); close() } catch (e: ApiError) { sending = false; toast(ctx, e.message ?: "Could not send") } }
+            }, Modifier.fillMaxWidth().height(48.dp), enabled = !sending, shape = RoundedCornerShape(16.dp)) { Text(if (sending) "Sending…" else "Say thanks") }
+        }
+    }
+}
+
+// A small count of new messages. Grey when the chat is muted, like a normal messenger.
+@Composable
+private fun UnreadPill(n: Int, muted: Boolean) {
+    if (n <= 0) return
+    Spacer(Modifier.width(8.dp))
+    Surface(color = if (muted) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary, shape = CircleShape) {
+        Text(if (n > 99) "99+" else "$n", Modifier.padding(horizontal = 7.dp, vertical = 1.dp), color = if (muted) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ChatsHome(
@@ -343,8 +442,38 @@ private fun ChatsHome(
         if (isGroupRow) scope.launch { try { Api.post("/api/groups/config", obj("id" to cid, "mute" to on, "email" to email)) } catch (_: ApiError) {} }
     }
     val nameMap = remember(joined, dms) { (joined.map { it.optString("id") to (it.optString("name") to it.optString("image")) } + dms.map { it.optString("id") to (it.optString("name") to it.optString("image")) }).toMap() }
+    // How many new messages each chat has since we last looked inside it.
+    val unread = remember(joined, dms, convs) {
+        val m = HashMap<String, Int>()
+        for (g in joined + dms) {
+            val gid = g.optString("id")
+            val seen = Api.prefs.getLong("seen_${gid}_$email", 0L)
+            if (seen == 0L) continue
+            val cached = Local.get("chat_${gid}_$email")?.optJSONArray("messages") ?: continue
+            var c = 0
+            for (i in 0 until cached.length()) if (cached.getJSONObject(i).optLong("at") > seen) c++
+            if (c > 0) m[gid] = c
+        }
+        m
+    }
     var mentionRows by remember(email) { mutableStateOf(listOf<JSONObject>()) }
-    LaunchedEffect(tab, email, convs) { if (tab == "mentions") mentionRows = withContext(Dispatchers.Default) { scanMentions(email, nameMap) } }
+    LaunchedEffect(tab, email, convs) {
+        if (tab != "mentions") return@LaunchedEffect
+        val local = withContext(Dispatchers.Default) { scanMentions(email, nameMap) }
+        mentionRows = local      // show saved ones at once
+        // the server scans every joined group's live feed, so mentions show without opening each chat
+        val server = try {
+            Api.get("/api/groups/mentions$q1").arr("items").map { m ->
+                val conv = m.optString("conv")
+                val mem = Local.get("mem_$conv")?.arr("items")?.firstOrNull { it.optString("id") == m.optString("from") }
+                obj("conv" to conv, "id" to m.optLong("id"), "at" to m.optLong("at"), "text" to m.optString("text"),
+                    "group" to (nameMap[conv]?.first ?: conv), "gimage" to (nameMap[conv]?.second ?: ""),
+                    "from" to (mem?.optString("name").orEmpty().ifBlank { m.optString("from") }), "image" to (mem?.optString("image") ?: ""))
+            }
+        } catch (_: ApiError) { emptyList() }
+        val merged = (server + local).distinctBy { it.optString("conv") + ":" + it.optLong("id") }.sortedByDescending { it.optLong("at") }
+        if (merged.isNotEmpty()) mentionRows = merged
+    }
     val commentMentions = allNotes.filter { Regex("mention|tagged|@", RegexOption.IGNORE_CASE).containsMatchIn(it.optString("title") + " " + it.optString("text")) }
     val pending = (notes?.arr("notices") ?: emptyList()).filter { (it.optJSONArray("actions")?.length() ?: 0) > 0 }
     val who = choices.firstOrNull { it.optString("email").equals(email, true) } ?: choices.firstOrNull()
@@ -429,17 +558,13 @@ private fun ChatsHome(
                         TitleSub(dmName, c.optString("text"))
                         if (cid in ChatPrefs.muted) Icon(Icons.Rounded.NotificationsOff, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         if (cid in ChatPrefs.pinned) Icon(Icons.Rounded.PushPin, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                        UnreadPill(unread[cid] ?: 0, cid in ChatPrefs.muted)
                     }
                     RowMenu(rowMenu == cid, { rowMenu = "" }, cid, false) { RowMute(it, false) }
                 }
             }
         } else {
-            if (job != null && (running || (job?.optInt("done") ?: 0) > 0)) item {
-                Seg(0, 1) {
-                    TitleSub(if (running) "Joining" else "Joined", "${job?.optInt("done")} of ${job?.optInt("total")} · ${job?.optInt("ok")} joined · ${job?.optInt("failed")} failed")
-                    if (running) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
-                }
-            }
+            // Joining shows in Processes (the floating button), not here.
             items(shown.size, key = { "g_" + shown[it].optString("id") }) { k ->
                 val g = shown[k]
                 val gid = g.optString("id")
@@ -449,6 +574,7 @@ private fun ChatsHome(
                         TitleSub(g.optString("name").ifBlank { gid })
                         if (gid in ChatPrefs.muted) Icon(Icons.Rounded.NotificationsOff, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         if (gid in ChatPrefs.pinned) Icon(Icons.Rounded.PushPin, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                        UnreadPill(unread[gid] ?: 0, gid in ChatPrefs.muted)
                     }
                     RowMenu(rowMenu == gid, { rowMenu = "" }, gid, true) { RowMute(it, true) }
                 }
@@ -539,12 +665,32 @@ private fun ChatPage(id: String, name: String, image: String, email: String, cho
     var focused by remember(id, focus) { mutableLongStateOf(0L) }
     var didFocus by remember(id, focus) { mutableStateOf(false) }
     var data by remember(key) { mutableStateOf(Local.get(key)) }
+    // Remember the newest message we have shown, so the chats list knows what counts as new.
+    LaunchedEffect(data) {
+        val ms = data?.optJSONArray("messages") ?: return@LaunchedEffect
+        var mx = 0L; for (i in 0 until ms.length()) mx = maxOf(mx, ms.getJSONObject(i).optLong("at"))
+        if (mx > 0) Api.prefs.edit().putLong("seen_${id}_$email", mx).apply()
+    }
     var text by remember { mutableStateOf("") }
     var find by remember { mutableStateOf(false) }
     var q by remember { mutableStateOf("") }
     var replyTo by remember { mutableStateOf<JSONObject?>(null) }
     val list = rememberLazyListState()
     val who = choices.firstOrNull { it.optString("email").equals(email, true) } ?: choices.firstOrNull()
+    // Gift boxes: what we have taken (value, or -1 while opening), the counts per box, the open sheet, the drop sheet.
+    val boxClaims = remember(key) { mutableStateMapOf<Long, Int>() }
+    val boxInfos = remember(key) { mutableStateMapOf<Long, JSONObject>() }
+    var showBox by remember { mutableLongStateOf(0L) }
+    var dropOpen by remember { mutableStateOf(false) }
+    fun loadBox(boxId: Long) { if (boxId == 0L) return; scope.launch { try { boxInfos[boxId] = Api.get("/api/groups/box?id=$boxId" + if (email.isNotBlank()) "&email=" + enc(email) else "") } catch (_: ApiError) {} } }
+    fun claimBox(boxId: Long) {
+        if (boxId == 0L || boxClaims.containsKey(boxId)) return
+        boxClaims[boxId] = -1
+        scope.launch {
+            try { val r = Api.post("/api/groups/box/open", obj("id" to boxId, "conv" to id, "email" to email)); val v = r.optInt("value"); boxClaims[boxId] = v; toast(ctx, if (v > 0) "Got $v points" else "Opened"); loadBox(boxId) }
+            catch (e: ApiError) { boxClaims.remove(boxId); toast(ctx, e.message ?: "Could not open the box") }
+        }
+    }
     suspend fun load() {
         try {
             val d = Api.get("/api/groups/chat?id=" + enc(id) + if (email.isNotBlank()) "&email=" + enc(email) else "")
@@ -653,6 +799,8 @@ private fun ChatPage(id: String, name: String, image: String, email: String, cho
     val byId = remember(mem) { mem.associateBy { it.optString("id") } }
     val ownUid = data?.optString("me").orEmpty().ifBlank { (choices.firstOrNull { it.optString("email").equals(email, true) } ?: choices.firstOrNull())?.optString("uid").orEmpty() }
     if (details) GroupDetails(id, name, image, email, mem, ownUid, { details = false }, onProfile) { mem = it }
+    if (dropOpen) DropBoxScreen(id, email) { dropOpen = false }
+    if (showBox != 0L) BoxDetailsSheet(boxInfos[showBox], showBox, id, email) { showBox = 0L }
     val isGroup = id.startsWith("gc_")
     val myRole = mem.firstOrNull { it.optString("id") == ownUid }?.optInt("role") ?: 0
     val canModerate = isGroup && myRole >= 1
@@ -751,6 +899,7 @@ private fun ChatPage(id: String, name: String, image: String, email: String, cho
                             Spacer(Modifier.width(8.dp))
                         } else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             IconButton({ pick.launch("image/*") }) { Icon(Icons.Rounded.AttachFile, "Picture") }
+                            IconButton({ dropOpen = true }) { Icon(Icons.Rounded.CardGiftcard, "Drop a gift box", tint = Color(0xFF8B5CF6)) }
                             OutlinedTextField(text, { text = it }, Modifier.weight(1f), singleLine = true, shape = RoundedCornerShape(24.dp), placeholder = { Text("Message") },
                                 colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Color.Transparent, unfocusedBorderColor = Color.Transparent))
                         }
@@ -810,7 +959,7 @@ private fun ChatPage(id: String, name: String, image: String, email: String, cho
     ) { pad ->
         if (loading && data == null) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = pad.calculateTopPadding()))
         LazyColumn(Modifier.fillMaxSize().padding(top = pad.calculateTopPadding()), state = list, contentPadding = PaddingValues(12.dp, 12.dp, 12.dp, 12.dp + pad.calculateBottomPadding()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(msgs.size) { k ->
+            items(msgs.size, key = { val mi = msgs[it].optString("id"); if (mi.isNotBlank()) mi else "row_$it" }) { k ->
                 val m = msgs[k]
                 val type = m.optInt("type")
                 val mine = ownUid.isNotBlank() && m.optString("from") == ownUid
@@ -838,7 +987,7 @@ private fun ChatPage(id: String, name: String, image: String, email: String, cho
                                 .pointerInput(Unit) { detectTapGestures(onLongPress = { menu = true }) },
                             verticalAlignment = Alignment.Top,
                         ) {
-                            if (!mine) { Avatar(sender?.optString("image"), nm, 36.dp); Spacer(Modifier.width(8.dp)) }
+                            if (!mine) { Box(Modifier.clip(CircleShape).clickable { val fid = m.optString("from"); if (fid.isNotBlank()) onProfile(fid, nm) }) { Avatar(sender?.optString("image"), nm, 36.dp) }; Spacer(Modifier.width(8.dp)) }
                             Column(horizontalAlignment = if (mine) Alignment.End else Alignment.Start) {
                                 if (!mine) Text(nm, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 4.dp, bottom = 2.dp).widthIn(max = 240.dp))
                                 Surface(shape = RoundedCornerShape(topStart = if (mine) 18.dp else 4.dp, topEnd = if (mine) 4.dp else 18.dp, bottomStart = 18.dp, bottomEnd = 18.dp), color = bubble, modifier = Modifier.widthIn(max = 290.dp)) {
@@ -857,9 +1006,29 @@ private fun ChatPage(id: String, name: String, image: String, email: String, cho
                                         } else if (type == 3 && m.optString("image").isNotBlank()) {
                                             AsyncImage(m.optString("image").replace("http://", "https://"), null, Modifier.widthIn(max = 240.dp).heightIn(max = 280.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Fit)
                                         } else if (type == 7) {
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Icon(Icons.Rounded.CardGiftcard, null, tint = accent); Spacer(Modifier.width(8.dp))
-                                                Column { Text(m.optString("sub").ifBlank { "Gift box" }, style = MaterialTheme.typography.bodyMedium, color = onBubble); if (m.optString("text").isNotBlank()) Text(m.optString("text"), style = MaterialTheme.typography.bodySmall, color = onBubble.copy(alpha = 0.75f)) }
+                                            val boxId = m.optLong("box")
+                                            val got = boxClaims[boxId]
+                                            val info = boxInfos[boxId]
+                                            LaunchedEffect(boxId) { if (boxId != 0L && info == null) loadBox(boxId) }
+                                            Column(
+                                                Modifier.clip(RoundedCornerShape(14.dp))
+                                                    .background(Brush.verticalGradient(listOf(Color(0xFF8B5CF6), Color(0xFF6D28D9))))
+                                                    .clickable(enabled = boxId != 0L && got == null) { claimBox(boxId) }
+                                                    .padding(14.dp, 12.dp).widthIn(min = 170.dp),
+                                            ) {
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    Icon(Icons.Rounded.CardGiftcard, null, tint = Color.White); Spacer(Modifier.width(10.dp))
+                                                    Column(Modifier.weight(1f)) {
+                                                        Text(m.optString("sub").ifBlank { "Gift box" }, style = MaterialTheme.typography.titleSmall, color = Color.White)
+                                                        Text(when { got != null && got > 0 -> "You got $got points"; got == -1 -> "Opening…"; got != null -> "Opened"; else -> m.optString("text").ifBlank { "Tap to open" } }, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.9f))
+                                                    }
+                                                }
+                                                if (info != null) {
+                                                    Spacer(Modifier.height(8.dp))
+                                                    Text("${info.optInt("opened")}/${info.optInt("total")} taken · ${info.optInt("taken")}/${info.optInt("amount")} pts", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.85f))
+                                                }
+                                                Spacer(Modifier.height(6.dp))
+                                                Text("See who got what", style = MaterialTheme.typography.labelSmall, color = Color.White, modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable { loadBox(boxId); showBox = boxId }.padding(vertical = 2.dp))
                                             }
                                         } else {
                                             val body = m.optString("text").ifBlank { "Message" }
@@ -930,6 +1099,14 @@ private fun GroupDetails(id: String, name: String, image: String, email: String,
                         val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
                         cm.setPrimaryClip(android.content.ClipData.newPlainText("group id", id.removePrefix("gc_"))); toast(ctx, "Copied")
                     }.padding(6.dp))
+                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(8.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val pinned = id in ChatPrefs.pinned
+                        val muted = id in ChatPrefs.muted
+                        OutlinedButton({ ChatPrefs.pin(id, !pinned) }, Modifier.weight(1f)) { Icon(Icons.Rounded.PushPin, null, Modifier.size(18.dp), tint = if (pinned) MaterialTheme.colorScheme.primary else LocalContentColor.current); Spacer(Modifier.width(6.dp)); Text(if (pinned) "Pinned" else "Pin to top", maxLines = 1) }
+                        OutlinedButton({ val on = !muted; ChatPrefs.mute(id, on); scope.launch { try { Api.post("/api/groups/config", obj("id" to id, "mute" to on, "email" to email)) } catch (_: ApiError) {} } }, Modifier.weight(1f)) { Icon(if (muted) Icons.Rounded.NotificationsOff else Icons.Rounded.Notifications, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(if (muted) "Muted" else "Mute", maxLines = 1) }
+                    }
                     Spacer(Modifier.height(4.dp))
                     OutlinedButton({ leaveAsk = true }) { Icon(Icons.AutoMirrored.Rounded.Logout, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Leave group") }
                 }

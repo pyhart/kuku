@@ -193,6 +193,8 @@ async function presetsSync() {
   await cloud.pushNow('presets', presets.map((t, i) => ({ k: String(i), t })), (r) => r.k);
 }
 const workersOnly = (emails) => accountsLib.usable(emails).filter((a) => !mainLib.isMain(a.email));
+// Which accounts a request may see: the admin sees every account, each other user only their own.
+const acctScope = (req) => { const u = auth.who(req); return auth.isAdmin(u) ? null : u; };
 
 function activeProxyPayload() {
   const c = loadProxyConfig();
@@ -501,7 +503,7 @@ async function createOne(body, ctl) {
     const reg = await mt.register(email, password, code, sent.device || device, agent); // 5. create the account
     if (!reg.ok) return json(res, 400, { ok: false, step, email, message: `Mobi rejected the signup: ${reg.message || 'unknown reason'}` });
     signedUp = true;
-    const acct = await accountsLib.addCreated({ email, password, token: reg.token, uid: reg.uid, device: reg.device || sent.device || device, made: { domain: email.split('@')[1], proxy: usedProxyKey ? usedProxyKey.replace(/^.*@/, '') : 'direct' } });
+    const acct = await accountsLib.addCreated({ email, password, token: reg.token, uid: reg.uid, device: reg.device || sent.device || device, made: { domain: email.split('@')[1], proxy: usedProxyKey ? usedProxyKey.replace(/^.*@/, '') : 'direct' }, owner: auth.who(req) });
     // Give it a name and a picture so it does not stay "Anonymous" (best effort: never fails the signup).
     let profileNote = '';
     if (mailbox.config().randomProfile !== false) {
@@ -513,7 +515,7 @@ async function createOne(body, ctl) {
         acct.nickname = r.nickname;
       } catch (e) { profileNote = ` (name/picture not set: ${e.message})`; }
     }
-    return json(res, 200, { ok: true, email, note: profileNote, uid: acct.uid, nickname: acct.nickname, ...accountsLib.summary(), accounts: accountsLib.view() });
+    return json(res, 200, { ok: true, email, note: profileNote, uid: acct.uid, nickname: acct.nickname, ...accountsLib.summary(acctScope(req)), accounts: accountsLib.view(acctScope(req)) });
   } catch (e) {
     return json(res, 400, { ok: false, step, message: e.message });
   } finally {
@@ -752,6 +754,7 @@ const server = http.createServer(async (req, res) => {
         if (p === '/api/groups/job' && req.method === 'GET') return json(res, 200, gp.jobStatus());
         if (p === '/api/groups/chat' && req.method === 'GET') return json(res, 200, await gp.history(url.searchParams.get('id') || '', url.searchParams.get('email') || ''));
         if (p === '/api/groups/notices' && req.method === 'GET') return json(res, 200, await gp.notices(url.searchParams.get('email') || ''));
+        if (p === '/api/groups/mentions' && req.method === 'GET') return json(res, 200, await gp.mentions(url.searchParams.get('email') || ''));
         if (p === '/api/groups/review' && req.method === 'POST') { const b = await readBody(req); return json(res, 200, await gp.review(b.conv, b.id, b.action, b.email)); }
         if (p === '/api/groups/voice' && req.method === 'POST') { const b = await readBody(req); return json(res, 200, await gp.voice(b.id, Buffer.from(String(b.audio || ''), 'base64'), Number(b.dur) || 1, b.email)); }
         if (p === '/api/groups/image' && req.method === 'POST') { const b = await readBody(req); return json(res, 200, await gp.image(b.id, Buffer.from(String(b.data || ''), 'base64'), Number(b.w) || 0, Number(b.h) || 0, b.email)); }
@@ -762,13 +765,17 @@ const server = http.createServer(async (req, res) => {
         if (p === '/api/groups/quit' && req.method === 'POST') { const b = await readBody(req); return json(res, 200, await gp.quit(b.id, b.email)); }
         if (p === '/api/groups/pin' && req.method === 'POST') { const b = await readBody(req); return json(res, 200, await gp.sticky(b.id, b.messageId, b.on, b.email)); }
         if (p === '/api/groups/config' && req.method === 'POST') { const b = await readBody(req); return json(res, 200, await gp.config(b.id, b, b.email)); }
+        if (p === '/api/groups/box' && req.method === 'GET') return json(res, 200, await gp.boxInfo(url.searchParams.get('id') || '', url.searchParams.get('email') || ''));
+        if (p === '/api/groups/box/open' && req.method === 'POST') { const b = await readBody(req); return json(res, 200, await gp.openBox(b.id, b.conv, b.email)); }
+        if (p === '/api/groups/box/drop' && req.method === 'POST') { const b = await readBody(req); return json(res, 200, await gp.dropBox(b.conv, b.amount, b.count, b.type, b.desc, b.email)); }
+        if (p === '/api/groups/box/thank' && req.method === 'POST') { const b = await readBody(req); return json(res, 200, await gp.thankBox(b.conv, b.box, b.content, b.email)); }
       } catch (e) { return json(res, 400, { error: e.message }); }
     }
     if (url.pathname === '/api/grabber' && (req.method === 'GET' || req.method === 'POST')) {
       const g = require('./grabber');
       if (req.method === 'POST') g.setConfig(await readBody(req));
       const mn = mainLib.stored();
-      const choices = (mn ? [{ email: mn.email, uid: String(mn.uid || ''), nickname: mn.nickname || '', image: mn.image || '', main: true }] : []).concat(accountsLib.everyone());
+      const choices = (mn ? [{ email: mn.email, uid: String(mn.uid || ''), nickname: mn.nickname || '', image: mn.image || '', main: true }] : []).concat(accountsLib.everyone(acctScope(req)));
       return json(res, 200, { ...g.status(), choices });
     }
     // Groups the skip list can pick from: the groups joined by the accounts that grab (the same accounts that read the live feed).
@@ -1096,7 +1103,8 @@ const server = http.createServer(async (req, res) => {
 
     /* ---------------- accounts + likes ---------------- */
     if (req.method === 'GET' && url.pathname === '/api/accounts') {
-      return json(res, 200, { ...accountsLib.summary(), accounts: accountsLib.view() }, req);
+      const sc = acctScope(req);
+      return json(res, 200, { ...accountsLib.summary(sc), accounts: accountsLib.view(sc) }, req);
     }
 
     // Create ONE new account: throwaway address (instaddr) -> Mobi emails the OTP -> we read it -> register -> save.
@@ -1239,7 +1247,7 @@ const server = http.createServer(async (req, res) => {
       const reg = await mt.register(email, password, code, device);
       if (!reg.ok) return json(res, 400, { ok: false, message: reg.message || 'Mobi did not accept the code.' });
       manualDevices.delete(email.toLowerCase());
-      const acct = await accountsLib.addCreated({ email, password, token: reg.token, uid: reg.uid, device: reg.device || device, made: { domain: email.split('@')[1], proxy: '' } });
+      const acct = await accountsLib.addCreated({ email, password, token: reg.token, uid: reg.uid, device: reg.device || device, made: { domain: email.split('@')[1], proxy: '' }, owner: auth.who(req) });
       return json(res, 200, { ok: true, email, uid: acct.uid, nickname: acct.nickname });
     }
     if (req.method === 'POST' && url.pathname === '/api/accounts/create') {
@@ -1260,16 +1268,16 @@ const server = http.createServer(async (req, res) => {
       if (!list.length) {
         return json(res, 400, { error: invalid.length ? 'No valid lines. Use one email:password per line.' : 'Nothing to import' });
       }
-      const { added, updated } = accountsLib.addMany(list);
+      const { added, updated } = accountsLib.addMany(list, auth.who(req));
       if (body.login !== false) accountsLib.startLogin('pending');
-      return json(res, 200, { ok: true, added, updated, invalid, ...accountsLib.summary() });
+      return json(res, 200, { ok: true, added, updated, invalid, ...accountsLib.summary(acctScope(req)) });
     }
 
     if (req.method === 'POST' && url.pathname === '/api/accounts/login') {
       const body = await readBody(req);
       const scope = ['all', 'failed', 'pending'].includes(body.scope) ? body.scope : 'pending';
       const started = accountsLib.startLogin(scope);
-      return json(res, 200, { ok: true, started, ...accountsLib.summary() });
+      return json(res, 200, { ok: true, started, ...accountsLib.summary(acctScope(req)) });
     }
 
     if (req.method === 'POST' && url.pathname === '/api/accounts/stop') {
@@ -1280,8 +1288,16 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && url.pathname === '/api/accounts/remove') {
       const body = await readBody(req);
       const scope = Array.isArray(body.emails) ? body.emails : body.scope;
-      const removed = accountsLib.remove(scope);
-      return json(res, 200, { ok: true, removed, ...accountsLib.summary() });
+      const removed = accountsLib.remove(scope, acctScope(req));
+      return json(res, 200, { ok: true, removed, ...accountsLib.summary(acctScope(req)) });
+    }
+
+    // Admin only: give one or more accounts to a user (or clear the owner, back to the admin pool).
+    if (req.method === 'POST' && url.pathname === '/api/accounts/assign') {
+      if (!auth.isAdmin(auth.who(req))) return json(res, 403, { error: 'Only the admin can assign accounts.' });
+      const body = await readBody(req);
+      const assigned = accountsLib.assign(body.emails, String(body.user || '').trim());
+      return json(res, 200, { ok: true, assigned, ...accountsLib.summary(null), accounts: accountsLib.view(null) });
     }
 
     /* ---------------- main account + people (follow page) ---------------- */
@@ -1305,6 +1321,7 @@ const server = http.createServer(async (req, res) => {
         if (p === '/api/people/members/refresh' && req.method === 'POST') { mainLib.buildMembers(); return json(res, 200, mainLib.membersStatus()); }
         if (p === '/api/people/post' && req.method === 'POST') { const b = await readBody(req); return json(res, 200, await mainLib.createPost(b)); }
         if (p === '/api/people/topics' && req.method === 'GET') return json(res, 200, await mainLib.topics(url.searchParams.get('word') || ''));
+        if (p === '/api/people/topic/posts' && req.method === 'GET') return json(res, 200, await mainLib.topicPosts(url.searchParams.get('id') || '', url.searchParams.get('type') || 'new', url.searchParams.get('page') || 0));
         if (p === '/api/people/post/comments' && req.method === 'GET') return json(res, 200, await mainLib.postComments(url.searchParams.get('id') || '', url.searchParams.get('page') || 0));
         if (p === '/api/people/post/replies' && req.method === 'GET') return json(res, 200, await mainLib.commentReplies(url.searchParams.get('post') || '', url.searchParams.get('id') || '', url.searchParams.get('page') || 0));
         if (p === '/api/people/post/comment' && req.method === 'POST') return json(res, 200, await mainLib.writeComment(await readBody(req)));

@@ -5,6 +5,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Comment
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.*
@@ -146,6 +147,8 @@ fun BooksScreen(open: (String, String) -> Unit, favs: () -> Unit, comment: () ->
                         } catch (e: ApiError) { err = e.message ?: "" }
                     }
                 }, Modifier.fillMaxWidth(), enabled = if (action == "views") !vRun && (views.toIntOrNull() ?: 0) > 0 else !lRun) { Text("Start") }
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton({ CommentTarget.book = p; comment() }, Modifier.fillMaxWidth()) { Icon(Icons.AutoMirrored.Rounded.Comment, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Comment on this book") }
             }
         }
     }
