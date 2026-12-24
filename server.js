@@ -715,10 +715,12 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname.startsWith('/api/backup')) {
       if (!auth.isAdmin(auth.who(req))) return json(res, 403, { error: 'Only the admin can back up or restore.' });
       const backup = require('./backup');
-      if (url.pathname === '/api/backup/export' && req.method === 'GET') return json(res, 200, backup.exportAll());
+      const splitCats = (s) => String(s || '').split(',').map((x) => x.trim()).filter(Boolean);
+      if (url.pathname === '/api/backup/catalog' && req.method === 'GET') return json(res, 200, { categories: backup.catalog() });
+      if (url.pathname === '/api/backup/export' && req.method === 'GET') return json(res, 200, backup.exportAll(splitCats(url.searchParams.get('cats'))));
       if (url.pathname === '/api/backup/import' && req.method === 'POST') {
         const b = await readBody(req, 50e6);   // backups can be large (many accounts)
-        try { return json(res, 200, { ok: true, restored: backup.importAll(b), restart: true }); }
+        try { return json(res, 200, { ok: true, restored: backup.importAll(b.backup, Array.isArray(b.cats) ? b.cats : null), restart: true }); }
         catch (e) { return json(res, 400, { ok: false, error: e.message }); }
       }
       return json(res, 404, { error: 'Not found' });

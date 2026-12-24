@@ -134,13 +134,17 @@ fun SettingsPage(id: String, back: () -> Unit) {
     }
 }
 
-/** A full backup of the setup: accounts, AI roles (with keys and the Gemini login) and settings.
- *  The license is not included, so this machine keeps its own and the check still runs. Restore needs a server restart. */
+/** Backup and restore by feature. Tick what to export, and on import tick what to restore (defaults on),
+ *  like Tachiyomi. The license is never included, so this machine keeps its own and the check still runs. */
 @Composable
 fun BackupPage(back: () -> Unit) {
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
     var busy by remember { mutableStateOf(false) }
+    var catalog by remember { mutableStateOf(listOf<Pair<String, String>>()) }   // key to label
+    LaunchedEffect(Unit) { try { catalog = Api.get("/api/backup/catalog").arr("categories").map { it.optString("key") to it.optString("label") } } catch (_: ApiError) {} }
+
+    var exportSel by remember { mutableStateOf<Set<String>?>(null) }              // non-null while the export dialog is open
     var pending by remember { mutableStateOf("") }
     val create = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         val data = pending; pending = ""
@@ -149,26 +153,53 @@ fun BackupPage(back: () -> Unit) {
             catch (e: Exception) { toast(ctx, "Could not save the file") }
         }
     }
+
+    var importObj by remember { mutableStateOf<JSONObject?>(null) }               // the parsed backup while the import dialog is open
+    var importSel by remember { mutableStateOf(setOf<String>()) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) scope.launch {
-            busy = true
             try {
                 val t = ctx.contentResolver.openInputStream(uri)!!.use { String(it.readBytes()) }
-                val r = Api.post("/api/backup/import", JSONObject(t))
-                toast(ctx, "Restored ${r.optJSONArray("restored")?.length() ?: 0} files. Restart the server to apply.")
-            } catch (e: Exception) { toast(ctx, (e as? ApiError)?.message ?: "Could not read the file") }
-            busy = false
+                val o = JSONObject(t)
+                if (o.optString("app") != "kuku-backup") { toast(ctx, "That is not a KUKU backup file."); return@launch }
+                val cats = o.optJSONArray("categories")
+                importSel = if (cats != null) (0 until cats.length()).map { cats.optString(it) }.toSet() else catalog.map { it.first }.toSet()
+                importObj = o
+            } catch (e: Exception) { toast(ctx, "Could not read the file.") }
         }
     }
+
+    exportSel?.let { sel ->
+        AlertDialog(
+            onDismissRequest = { exportSel = null },
+            confirmButton = { TextButton({ val chosen = sel; exportSel = null; scope.launch { try { pending = Api.text("/api/backup/export?cats=" + chosen.joinToString(",")); create.launch("kuku-backup.json") } catch (e: ApiError) { toast(ctx, e.message ?: "Could not export") } } }, enabled = sel.isNotEmpty()) { Text("Export") } },
+            dismissButton = { TextButton({ exportSel = null }) { Text("Cancel") } },
+            title = { Text("What to export") },
+            text = { Column { catalog.forEach { (k, l) -> Row(Modifier.fillMaxWidth().clickable { exportSel = if (k in sel) sel - k else sel + k }, verticalAlignment = Alignment.CenterVertically) { Checkbox(k in sel, { on -> exportSel = if (on) sel + k else sel - k }); Text(l, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium) } } } },
+        )
+    }
+
+    importObj?.let { o ->
+        val present = o.optJSONArray("categories").let { a -> if (a != null) (0 until a.length()).map { a.optString(it) }.toSet() else catalog.map { it.first }.toSet() }
+        val rows = catalog.filter { it.first in present }
+        AlertDialog(
+            onDismissRequest = { importObj = null },
+            confirmButton = { TextButton({ val chosen = importSel; val data = o; importObj = null; scope.launch { busy = true; try { val r = Api.post("/api/backup/import", obj("backup" to data, "cats" to JSONArray(chosen.toList()))); toast(ctx, "Restored ${r.optJSONArray("restored")?.length() ?: 0} files. Restart the server to apply.") } catch (e: ApiError) { toast(ctx, e.message ?: "Could not restore") }; busy = false } }, enabled = importSel.isNotEmpty()) { Text("Restore") } },
+            dismissButton = { TextButton({ importObj = null }) { Text("Cancel") } },
+            title = { Text("What to restore") },
+            text = {
+                Column {
+                    if (rows.isEmpty()) Text("This file has nothing we can restore.")
+                    rows.forEach { (k, l) -> Row(Modifier.fillMaxWidth().clickable { importSel = if (k in importSel) importSel - k else importSel + k }, verticalAlignment = Alignment.CenterVertically) { Checkbox(k in importSel, { on -> importSel = if (on) importSel + k else importSel - k }); Text(l, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium) } }
+                }
+            },
+        )
+    }
+
     Screen("Backup and restore", back) {
-        item { Text("A full backup of your accounts, your AI setup (provider keys and the saved Gemini login) and settings, as one file. The license is not included, so this computer keeps its own and the license check still works. Restoring replaces the setup; restart the server afterwards to load it.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(4.dp)) }
-        item {
-            IconRow(0, 2, Icons.Rounded.Upload, "Export a backup", "Save a .json file") {
-                if (busy) return@IconRow
-                scope.launch { try { pending = Api.text("/api/backup/export"); create.launch("kuku-backup.json") } catch (e: ApiError) { toast(ctx, e.message ?: "Could not export") } }
-            }
-        }
-        item { IconRow(1, 2, Icons.Rounded.Download, "Restore from a backup", if (busy) "Restoring…" else "Pick a .json file") { if (!busy) pick.launch("application/json") } }
+        item { Text("Back up your setup to a file and restore it later. Tick what to include when you export, and what to put back when you import. The license is never included, so this computer keeps its own and the license check still works. A restore takes effect after a server restart.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(4.dp)) }
+        item { IconRow(0, 2, Icons.Rounded.Upload, "Export a backup", "Choose what to save") { if (!busy && catalog.isNotEmpty()) exportSel = catalog.map { it.first }.toSet() } }
+        item { IconRow(1, 2, Icons.Rounded.Download, "Restore from a backup", if (busy) "Restoring…" else "Pick a file, then choose") { if (!busy) pick.launch("application/json") } }
     }
 }
 

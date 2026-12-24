@@ -230,6 +230,21 @@ private fun RoleEditor(email: String, name: String, agentData: JSONObject?, hasK
     var compiling by remember { mutableStateOf(false) }
     var compileErr by remember { mutableStateOf("") }
     var picking by remember { mutableStateOf(false) }
+    var copying by remember { mutableStateOf(false) }
+
+    fun copyFrom(src: JSONObject) {
+        provider = src.optString("provider").ifBlank { "openrouter" }
+        model = src.optString("model")
+        fallbacks = (src.optJSONArray("fallbacks") ?: JSONArray()).let { a -> (0 until a.length()).joinToString("\n") { a.optString(it) } }
+        thinking = src.optBoolean("thinking")
+        persona = src.optString("persona"); rules = src.optString("rules"); knowledge = src.optString("knowledge")
+        refusal = src.optString("refusal").ifBlank { refusal }
+        val h = src.optJSONObject("hours"); from = (h?.optInt("from") ?: 0).toString(); to = (h?.optInt("to") ?: 24).toString()
+        val t = src.optJSONObject("triggers"); followBack = t?.optBoolean("followBack") == true; replyDM = t?.optBoolean("replyDM") == true; confession = t?.optBoolean("confession") == true
+        val c = src.optJSONObject("confession"); header = c?.optString("header")?.ifBlank { "Confession" } ?: header; asImage = c?.optBoolean("asImage") == true
+        mode = src.optString("mode").ifBlank { "simple" }
+        taskPrompt = src.optString("workflowPrompt"); workflow = src.optJSONObject("workflow")
+    }
 
     fun apply(template: String) {
         when (template) {
@@ -262,8 +277,40 @@ private fun RoleEditor(email: String, name: String, agentData: JSONObject?, hasK
 
     if (picking) { TemplatePicker({ picking = false }) { apply(it); picking = false }; return }
 
+    if (copying) {
+        val others = (agentData?.optJSONArray("roles") ?: JSONArray()).let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) }.filter { it.optString("email").lowercase() != email.lowercase() } }
+        AlertDialog(
+            onDismissRequest = { copying = false },
+            confirmButton = { TextButton({ copying = false }) { Text("Cancel") } },
+            title = { Text("Copy a role from") },
+            text = {
+                if (others.isEmpty()) Text("No other account has a role yet.")
+                else Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                    others.forEach { ro ->
+                        val em = ro.optString("email").lowercase()
+                        TextButton({
+                            scope.launch {
+                                try { copyFrom(Api.get("/api/agent/role?email=" + Api.enc(em))); toast(ctx, "Copied from $em") }
+                                catch (e: ApiError) { toast(ctx, e.message ?: "Could not copy") }
+                                copying = false
+                            }
+                        }, Modifier.fillMaxWidth()) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Rounded.ContentCopy, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Spacer(Modifier.width(10.dp)); Text(em, Modifier.weight(1f), maxLines = 1)
+                            }
+                        }
+                    }
+                }
+            },
+        )
+    }
+
     // Back saves first, so leaving the page keeps the changes (auto-save).
-    Screen(name, { if (busy) close() else doSave(true) }, actions = { TextButton({ doSave(true) }, enabled = !busy) { Text("Save") } }) {
+    Screen(name, { if (busy) close() else doSave(true) }, actions = {
+        IconButton({ copying = true }) { Icon(Icons.Rounded.ContentCopy, "Copy from another account") }
+        TextButton({ doSave(true) }, enabled = !busy) { Text("Save") }
+    }) {
         item {
             Seg(0, 1) {
                 TitleSub("Turn on", if (!hasKey && (replyDM)) "Needs the AI key" else "Runs on the server")
