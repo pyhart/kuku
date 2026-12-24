@@ -124,16 +124,18 @@ async function check(key, { log = false } = {}) {
   // Expiry first, so a device slot is never claimed for an already-expired key.
   const now = new Date();
   let expiry = lic.expiresAt ? new Date(lic.expiresAt) : null;
+  let timerStart = null;
   if (lic.type === 'timer') {
     if (!lic.firstUsedAt) {
       expiry = new Date(now.getTime() + (Number(lic.durationMinutes) || 1440) * 60000);
-      await licenses.updateOne({ _id: lic._id }, { $set: { firstUsedAt: now, expiresAt: expiry } });
-      lic.firstUsedAt = now; lic.expiresAt = expiry;
+      timerStart = { firstUsedAt: now, expiresAt: expiry };
     } else if (!expiry || now > expiry) return { ok: false, code: 'key_expired' };
   } else if (expiry && now > expiry) return { ok: false, code: 'key_expired' };
 
   // Device lock: honour deviceLock/maxDevices and take a free slot atomically if this is a new allowed device.
   if (!(await claimDevice(licenses, lic, me))) return { ok: false, code: 'hwid_mismatch' };
+  // Start the timer only for a device that got in, so a refused one cannot use up the time.
+  if (timerStart) await licenses.updateOne({ _id: lic._id }, { $set: timerStart });
   if (log) {
     try { await d.collection('logs').insertOne({ licenseId: lic._id, action: 'VALIDATE_SUCCESS', details: { app: PRODUCT, hwid: me }, hwid: me, timestamp: now }); } catch {}
   }
