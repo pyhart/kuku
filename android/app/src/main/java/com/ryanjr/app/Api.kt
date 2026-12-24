@@ -25,7 +25,7 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         Api.init(this)
-        Prefs.init(); ChatPrefs.init(); Backdrops.init(this)
+        Prefs.init(); ChatPrefs.init(); Backdrops.init(this); Me.hydrate()
     }
 }
 
@@ -132,7 +132,8 @@ fun JSONObject.strs(k: String): List<String> {
 fun obj(vararg p: Pair<String, Any?>): JSONObject { val o = JSONObject(); p.forEach { o.put(it.first, it.second) }; return o }
 fun fmt(n: Number): String = java.text.NumberFormat.getIntegerInstance().format(n)
 
-/** The signed-in Mobi profile, loaded once at start so the top bar icon and Profile never flash "not signed in". */
+/** The signed-in Mobi profile. Kept on this phone so the name and picture still show when the server is
+ *  unreachable or offline, instead of flashing "Not signed in". The server's answer always wins when it replies. */
 object Me {
     var loaded by mutableStateOf(false)
     var signedIn by mutableStateOf(false)
@@ -141,15 +142,39 @@ object Me {
     var uid by mutableStateOf("")
     var avatar by mutableStateOf("")
     var points by mutableStateOf(0)
+
+    /** Load the last known profile from this phone, so something shows at once even before (or without) the server. */
+    fun hydrate() {
+        val p = Api.prefs
+        signedIn = p.getBoolean("me_signedIn", false)
+        name = p.getString("me_name", "") ?: ""
+        email = p.getString("me_email", "") ?: ""
+        uid = p.getString("me_uid", "") ?: ""
+        avatar = p.getString("me_avatar", "") ?: ""
+        points = p.getInt("me_points", 0)
+        if (signedIn || name.isNotBlank()) loaded = true
+    }
+    private fun persist() {
+        Api.prefs.edit().putBoolean("me_signedIn", signedIn).putString("me_name", name).putString("me_email", email)
+            .putString("me_uid", uid).putString("me_avatar", avatar).putInt("me_points", points).apply()
+    }
+
     suspend fun refresh() {
         try {
-            val s = Api.get("/api/session")
-            signedIn = s.optBoolean("loggedIn"); email = s.optString("email"); uid = s.optString("uid"); name = s.optString("nickname")
-        } catch (_: ApiError) {}
-        if (signedIn) try {
-            val p = Api.get("/api/profile")
-            name = p.optString("nickname").ifBlank { name }; avatar = p.optString("avatar"); points = p.optInt("points"); email = p.optString("email").ifBlank { email }
-        } catch (_: ApiError) {}
+            val s = Api.get("/api/session")                 // server reached: whatever it says is the truth
+            signedIn = s.optBoolean("loggedIn")
+            email = s.optString("email"); uid = s.optString("uid"); name = s.optString("nickname")
+            if (signedIn) {
+                try {
+                    val p = Api.get("/api/profile")
+                    name = p.optString("nickname").ifBlank { name }; avatar = p.optString("avatar")
+                    points = p.optInt("points"); email = p.optString("email").ifBlank { email }
+                } catch (_: ApiError) {}
+            } else { avatar = ""; points = 0 }
+            persist()
+        } catch (_: ApiError) {
+            hydrate()                                        // server down: keep showing the last known profile
+        }
         loaded = true
     }
 }

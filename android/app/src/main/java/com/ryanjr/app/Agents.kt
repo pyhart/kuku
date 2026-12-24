@@ -37,16 +37,16 @@ fun AgentsPage(back: () -> Unit) {
     val canCard = data?.optBoolean("canCard") == true
 
     val ed = editing
-    if (ed != null) { RoleEditor(ed.first, ed.second, data?.strs("models") ?: emptyList(), hasKey, canCard) { editing = null; scope.launch { load() } }; return }
+    if (ed != null) { RoleEditor(ed.first, ed.second, data, hasKey, canCard) { editing = null; scope.launch { load() } }; return }
 
     Screen("AI accounts", back) {
         if (!hasKey) item {
             Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Rounded.Info, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant); Spacer(Modifier.width(8.dp))
-                Text("No AI key yet. The admin adds it below.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("No AI set up yet. Add a provider below. Some are free.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        item { KeyCard(hasKey) { scope.launch { load() } } }
+        item { ProvidersCard(hasKey) { scope.launch { load() } } }
         item { SectionTitle("Accounts") }
         if (choices.isEmpty()) item { Text("Add an account first.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(12.dp)) }
         items(choices.size) { k ->
@@ -100,48 +100,90 @@ private fun roleSummary(r: JSONObject?): String {
     return if (on.isEmpty()) "On" else on.joinToString(", ")
 }
 
+/** One AI provider the user can set up. free/paid/experimental is shown as a small tag, with a short how-to-get-it guide. */
+private class Prov(val key: String, val label: String, val tag: String, val hint: String, val guide: String)
+private val PROVIDERS = listOf(
+    Prov("openrouter", "OpenRouter", "Free", "One key, many models. The ones ending in :free cost nothing.", "Make a key at openrouter.ai, under Keys. Free models need no card."),
+    Prov("gemini", "Google Gemini (free key)", "Free", "Free from Google AI Studio, tied to your Google account.", "Sign in to Google, open aistudio.google.com/apikey, make a key, paste it. Free tier, no card."),
+    Prov("anthropic", "Anthropic (Claude)", "Paid", "Claude models by API key. Pay as you go.", "Make a key at console.anthropic.com, under API Keys."),
+    Prov("gemini_web", "Gemini via Google login", "Experimental", "Uses your Gemini web session instead of a key, so your own Gemini plan answers.", "On a computer, sign in at gemini.google.com. Open DevTools, then Application, Cookies, gemini.google.com. Copy the value of __Secure-1PSID (and __Secure-1PSIDTS if it is there). It may break or flag the account."),
+)
+
+/** Each user's own providers. Add OpenRouter, a free Gemini key, Anthropic, or a Gemini login session. */
 @Composable
-private fun KeyCard(hasKey: Boolean, done: () -> Unit) {
+private fun ProvidersCard(hasAny: Boolean, done: () -> Unit) {
     val scope = rememberCoroutineScope()
-    val ctx = LocalContext.current
     var open by remember { mutableStateOf(false) }
-    var admin by remember { mutableStateOf(false) }
-    var saved by remember { mutableStateOf("") }      // the saved key (full for admin, masked otherwise)
-    var key by remember { mutableStateOf("") }        // what the admin is typing
-    var reveal by remember { mutableStateOf(false) }
-    var err by remember { mutableStateOf("") }
-    suspend fun loadKey() { try { val k = Api.get("/api/agent/key"); admin = k.optBoolean("admin"); saved = k.optString("key") } catch (_: ApiError) {} }
-    LaunchedEffect(open) { if (open) loadKey() }
+    var provs by remember { mutableStateOf<JSONObject?>(null) }
+    var editing by remember { mutableStateOf("") }
+    suspend fun load() { try { provs = Api.get("/api/agent/providers").optJSONObject("providers") } catch (_: ApiError) {} }
+    LaunchedEffect(open) { if (open) load() }
     Seg(0, 1, { open = !open }) {
         Icon(Icons.Rounded.Key, null); Spacer(Modifier.width(12.dp))
-        TitleSub("AI key (OpenRouter)", if (hasKey) "Set" else "Not set")
+        TitleSub("AI providers", if (hasAny) "Set up" else "Add one to start. Some are free.")
         Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
-    if (open) Column(Modifier.fillMaxWidth().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (!admin) {
-            Text(if (hasKey) "A key is set. Only the admin can view or change it." else "Not set. Only the admin can add it.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (saved.isNotBlank()) Text(saved, style = MaterialTheme.typography.bodyMedium)
-        } else {
-            if (saved.isNotBlank()) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(if (reveal) saved else (saved.take(6) + "…" + saved.takeLast(4)), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 1)
-                IconButton({ reveal = !reveal }) { Icon(if (reveal) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, "Show") }
-                IconButton({ (ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("ai key", saved)); toast(ctx, "Copied key") }) { Icon(Icons.Rounded.ContentCopy, "Copy") }
+    if (open) Column(Modifier.fillMaxWidth().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        PROVIDERS.forEachIndexed { i, p ->
+            val info = provs?.optJSONObject(p.key)
+            val set = info?.optBoolean("set") == true
+            val shared = info?.optBoolean("shared") == true
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(p.label, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                    AssistChip({}, { Text(p.tag, maxLines = 1) }, enabled = false)
+                    Spacer(Modifier.width(6.dp))
+                    Icon(if (set) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked, null, Modifier.size(18.dp), tint = if (set) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Text(p.hint + (if (shared) " A shared key is in use." else ""), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (editing == p.key) ProviderEditor(p, set) { editing = ""; scope.launch { load(); done() } }
+                else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton({ editing = p.key }) { Text(if (set) "Change" else "Add") }
+                    if (set) OutlinedButton({
+                        scope.launch {
+                            try { Api.post("/api/agent/providers", if (p.key == "gemini_web") obj("provider" to p.key, "psid" to "") else obj("provider" to p.key, "value" to "")); load(); done() } catch (_: ApiError) {}
+                        }
+                    }) { Text("Clear") }
+                }
+                Text(p.guide, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            OutlinedTextField(key, { key = it.trim() }, Modifier.fillMaxWidth(), singleLine = true, label = { Text(if (saved.isBlank()) "OpenRouter key" else "Replace key") }, visualTransformation = if (reveal) androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation())
-            ErrorLine(err)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button({ scope.launch { try { Api.post("/api/agent/key", obj("key" to key)); key = ""; loadKey(); done() } catch (e: ApiError) { err = e.message ?: "Could not save" } } }, Modifier.weight(1f), enabled = key.isNotBlank()) { Text("Save") }
-                if (saved.isNotBlank()) OutlinedButton({ scope.launch { try { Api.post("/api/agent/key", obj("key" to "")); key = ""; loadKey(); done() } catch (_: ApiError) {} } }) { Text("Clear") }
-            }
-            Text("Get a key at openrouter.ai. It stays on your server.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (i < PROVIDERS.size - 1) HorizontalDivider()
         }
+    }
+}
+
+@Composable
+private fun ProviderEditor(p: Prov, wasSet: Boolean, saved: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
+    var v by remember { mutableStateOf("") }
+    var psid by remember { mutableStateOf("") }
+    var psidts by remember { mutableStateOf("") }
+    var reveal by remember { mutableStateOf(false) }
+    var err by remember { mutableStateOf("") }
+    Column(Modifier.fillMaxWidth().padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (p.key == "gemini_web") {
+            OutlinedTextField(psid, { psid = it.trim() }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("__Secure-1PSID") }, visualTransformation = if (reveal) androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation(), trailingIcon = { IconButton({ reveal = !reveal }) { Icon(if (reveal) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, "Show") } })
+            OutlinedTextField(psidts, { psidts = it.trim() }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("__Secure-1PSIDTS (optional)") })
+        } else {
+            OutlinedTextField(v, { v = it.trim() }, Modifier.fillMaxWidth(), singleLine = true, label = { Text(if (wasSet) "Replace key" else "API key") }, visualTransformation = if (reveal) androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation(), trailingIcon = { IconButton({ reveal = !reveal }) { Icon(if (reveal) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, "Show") } })
+        }
+        ErrorLine(err)
+        Button({
+            scope.launch {
+                try {
+                    val body = if (p.key == "gemini_web") obj("provider" to p.key, "psid" to psid, "psidts" to psidts) else obj("provider" to p.key, "value" to v)
+                    Api.post("/api/agent/providers", body); toast(ctx, "Saved"); saved()
+                } catch (e: ApiError) { err = e.message ?: "Could not save" }
+            }
+        }, enabled = if (p.key == "gemini_web") psid.isNotBlank() else v.isNotBlank()) { Text("Save") }
     }
 }
 
 /** The full role: model with fallbacks, persona, rules, knowledge, hours, triggers. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun RoleEditor(email: String, name: String, models: List<String>, hasKey: Boolean, canCard: Boolean, close: () -> Unit) {
+private fun RoleEditor(email: String, name: String, agentData: JSONObject?, hasKey: Boolean, canCard: Boolean, close: () -> Unit) {
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
     var r by remember { mutableStateOf<JSONObject?>(null) }
@@ -150,6 +192,7 @@ private fun RoleEditor(email: String, name: String, models: List<String>, hasKey
     if (d == null) { Screen(name, close) { item { Text("Loading", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)) } }; return }
 
     var enabled by remember { mutableStateOf(d.optBoolean("enabled")) }
+    var provider by remember { mutableStateOf(d.optString("provider").ifBlank { "openrouter" }) }
     var model by remember { mutableStateOf(d.optString("model")) }
     var fallbacks by remember { mutableStateOf((d.optJSONArray("fallbacks") ?: JSONArray()).let { a -> (0 until a.length()).joinToString("\n") { a.optString(it) } }) }
     var thinking by remember { mutableStateOf(d.optBoolean("thinking")) }
@@ -167,6 +210,7 @@ private fun RoleEditor(email: String, name: String, models: List<String>, hasKey
     var header by remember { mutableStateOf(d.optJSONObject("confession")?.optString("header")?.ifBlank { "Confession" } ?: "Confession") }
     var asImage by remember { mutableStateOf(d.optJSONObject("confession")?.optBoolean("asImage") == true) }
     var modelMenu by remember { mutableStateOf(false) }
+    var provMenu by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var mode by remember { mutableStateOf(d.optString("mode").ifBlank { "simple" }) }
     var taskPrompt by remember { mutableStateOf(d.optString("workflowPrompt")) }
@@ -183,7 +227,7 @@ private fun RoleEditor(email: String, name: String, models: List<String>, hasKey
     fun doSave(afterClose: Boolean) {
         busy = true
         val body = obj(
-            "email" to email, "enabled" to enabled, "model" to model, "thinking" to thinking, "mode" to mode,
+            "email" to email, "enabled" to enabled, "provider" to provider, "model" to model, "thinking" to thinking, "mode" to mode,
             "persona" to persona, "rules" to rules, "knowledge" to knowledge, "refusal" to refusal,
             "fallbacks" to JSONArray(fallbacks.split("\n").map { it.trim() }.filter { it.isNotEmpty() }),
             "hours" to obj("from" to (from.toIntOrNull() ?: 0), "to" to (to.toIntOrNull() ?: 24)),
@@ -266,17 +310,35 @@ private fun RoleEditor(email: String, name: String, models: List<String>, hasKey
         item { OutlinedTextField(refusal, { refusal = it }, Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true, label = { Text("What it says when it can't answer") }) }
         item { SectionTitle("Brain") }
         item {
-            ExposedDropdownMenuBox(modelMenu, { modelMenu = it }) {
-                OutlinedTextField(model, { model = it.trim() }, Modifier.menuAnchor().fillMaxWidth(), singleLine = true, label = { Text("Main model") }, placeholder = { Text("Pick or type a model id") }, trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(modelMenu) })
-                val sugg = models.filter { model.isBlank() || it.contains(model, true) }
-                if (sugg.isNotEmpty()) ExposedDropdownMenu(modelMenu, { modelMenu = false }) {
-                    sugg.forEach { m -> DropdownMenuItem({ Text(m, maxLines = 1) }, { model = m; modelMenu = false }) }
+            val provOpts = listOf("openrouter" to "OpenRouter", "gemini" to "Gemini (free key)", "anthropic" to "Anthropic (Claude)", "gemini_web" to "Gemini via Google login")
+            ExposedDropdownMenuBox(provMenu, { provMenu = it }) {
+                OutlinedTextField(provOpts.firstOrNull { it.first == provider }?.second ?: provider, {}, readOnly = true, modifier = Modifier.menuAnchor().fillMaxWidth(), singleLine = true, label = { Text("Provider") }, trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(provMenu) })
+                ExposedDropdownMenu(provMenu, { provMenu = false }) {
+                    provOpts.forEach { (k, l) -> DropdownMenuItem({ Text(l, maxLines = 1) }, { if (k != provider) { provider = k; model = "" }; provMenu = false }) }
                 }
             }
-            Text("Any OpenRouter model works. The ones ending in :free cost nothing.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp, top = 2.dp))
         }
-        item { OutlinedTextField(fallbacks, { fallbacks = it }, Modifier.fillMaxWidth().padding(top = 8.dp), label = { Text("Fallback models (one per line)") }, minLines = 2) }
-        item { SwitchRow(0, 1, "Let it think (slower, costs more)", thinking) { thinking = it } }
+        if (provider != "gemini_web") {
+            item {
+                val suggList = (agentData?.optJSONObject("providerModels")?.optJSONArray(provider)).let { a -> if (a == null) emptyList() else (0 until a.length()).map { a.optString(it) } }
+                ExposedDropdownMenuBox(modelMenu, { modelMenu = it }) {
+                    OutlinedTextField(model, { model = it.trim() }, Modifier.menuAnchor().fillMaxWidth(), singleLine = true, label = { Text("Main model") }, placeholder = { Text("Pick or type a model id") }, trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(modelMenu) })
+                    val sugg = suggList.filter { model.isBlank() || it.contains(model, true) }
+                    if (sugg.isNotEmpty()) ExposedDropdownMenu(modelMenu, { modelMenu = false }) {
+                        sugg.forEach { m -> DropdownMenuItem({ Text(m, maxLines = 1) }, { model = m; modelMenu = false }) }
+                    }
+                }
+                Text(when (provider) {
+                    "gemini" -> "Free Gemini models. flash and flash-8b are fast and cost nothing."
+                    "anthropic" -> "Any Claude model id, e.g. claude-3-5-haiku-latest."
+                    else -> "Any OpenRouter model works. The ones ending in :free cost nothing."
+                }, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp, top = 2.dp))
+            }
+            item { OutlinedTextField(fallbacks, { fallbacks = it }, Modifier.fillMaxWidth().padding(top = 8.dp), label = { Text("Fallback models (one per line)") }, minLines = 2) }
+            item { SwitchRow(0, 1, "Let it think (slower, costs more)", thinking) { thinking = it } }
+        } else {
+            item { Text("Uses your saved Google session on gemini.google.com, so your own Gemini plan answers. No model to pick. Experimental: if it stops working, re-save the cookie under AI providers, or switch to another provider.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp, top = 4.dp)) }
+        }
         item { SectionTitle("Active hours (24h, server time)") }
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

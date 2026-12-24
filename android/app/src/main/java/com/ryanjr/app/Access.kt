@@ -38,6 +38,7 @@ val Features = listOf(
     Feature("accounts", "Accounts", "The accounts tab", Icons.Rounded.Groups),
     Feature("create", "Create accounts", "Make new accounts", Icons.Rounded.AddCircle),
     Feature("proxies", "Proxies", "Proxy list and tests", Icons.Rounded.VpnLock),
+    Feature("ai", "AI accounts", "AI replies and tasks, and the AI keys", Icons.Rounded.SmartToy),
 )
 
 /** What the signed-in person may open. No list from the server means everything. */

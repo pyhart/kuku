@@ -10,26 +10,47 @@ const FILE = path.join(__dirname, '.agents.json');
 const enc = encodeURIComponent;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// The brain: one OpenRouter key (admin only). A role names a main model and an ordered fallback list.
-let store = { key: '', roles: {} };          // roles: { [email]: role }, state kept under role._state
+// The brain. Each app user keeps their own provider keys under store.providers[userId]; a role names a
+// provider, a main model and an ordered fallback list. store.key is a legacy single OpenRouter key that
+// still works for everyone as a shared fallback (so older setups keep running).
+let store = { key: '', roles: {}, providers: {} };   // providers: { [userId]: { openrouter, anthropic, gemini, geminiSession } }
 try { Object.assign(store, JSON.parse(fs.readFileSync(FILE, 'utf8'))); } catch {}
+if (!store.providers || typeof store.providers !== 'object') store.providers = {};
 const save = () => { try { fs.writeFileSync(FILE, JSON.stringify(store)); } catch {} };
 
-// Only suggestions for the picker; the admin may type any OpenRouter model id. Free ones end in :free.
-const MODELS = [
-  'deepseek/deepseek-chat-v3-0324:free', 'meta-llama/llama-3.3-70b-instruct:free', 'google/gemini-2.0-flash-exp:free',
-  'google/gemini-flash-1.5-8b', 'anthropic/claude-3.5-haiku', 'openai/gpt-4o-mini', 'meta-llama/llama-3.3-70b-instruct',
-  'mistralai/mistral-nemo:free', 'qwen/qwen-2.5-72b-instruct',
-];
-const FALLBACKS = [];
+// Only suggestions for the picker; you may type any model id the provider accepts. OpenRouter free ones end in :free.
+const PROVIDER_MODELS = {
+  openrouter: [
+    'deepseek/deepseek-chat-v3-0324:free', 'meta-llama/llama-3.3-70b-instruct:free', 'google/gemini-2.0-flash-exp:free',
+    'google/gemini-flash-1.5-8b', 'anthropic/claude-3.5-haiku', 'openai/gpt-4o-mini', 'meta-llama/llama-3.3-70b-instruct',
+    'mistralai/mistral-nemo:free', 'qwen/qwen-2.5-72b-instruct',
+  ],
+  anthropic: ['claude-3-5-haiku-latest', 'claude-3-5-sonnet-latest', 'claude-sonnet-4-5', 'claude-3-haiku-20240307'],
+  gemini: ['gemini-1.5-flash', 'gemini-1.5-flash-8b', 'gemini-2.0-flash', 'gemini-1.5-pro'],
+  gemini_web: [],
+};
+const MODELS = PROVIDER_MODELS.openrouter;    // kept for the older /api/agent response shape
 
 let getAccounts = () => [];
 const setAccountProvider = (fn) => { getAccounts = fn; };
 const acct = (email) => (getAccounts([email])[0] || null);
 
+// Which app user owns a role's account, so a role run in the background uses that user's keys.
+function ownerOf(email) { try { return require('./accounts').ownerOf(email) || ''; } catch { return ''; } }
+// The provider keys a user may use: their own, with the shared OpenRouter key as a fallback.
+function keysFor(userId) {
+  const p = store.providers[userId || ''] || {};
+  return {
+    openrouter: String(p.openrouter || store.key || '').trim(),
+    anthropic: String(p.anthropic || '').trim(),
+    gemini: String(p.gemini || '').trim(),
+    geminiSession: p.geminiSession || null,
+  };
+}
+
 function blankRole(email) {
   return {
-    email, enabled: false, model: '', fallbacks: [], thinking: false,
+    email, enabled: false, provider: 'openrouter', model: '', fallbacks: [], thinking: false,
     persona: '', rules: '', knowledge: '', refusal: "Sorry, I can only help with what I'm set up for.",
     hours: { from: 0, to: 24 },                       // 0..24 local; from==to or 0..24 means always
     mode: 'simple',                                   // 'simple' = the switches below, 'workflow' = the compiled task
@@ -47,9 +68,76 @@ function withinHours(h) {
   return h.from < h.to ? (n >= h.from && n < h.to) : (n >= h.from || n < h.to);
 }
 
-// --- the brain. Returns the model's text, or '' when it could not answer.
+// --- the providers. Each returns the model's text, or throws.
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0 Safari/537.36';
+
+async function callOpenRouter(key, chain, sys, text, thinking) {
+  if (!chain.length) throw new Error('No model chosen for this account.');
+  const body = { models: chain, messages: [{ role: 'system', content: sys }, { role: 'user', content: text }], temperature: 0.7, max_tokens: 500 };
+  if (thinking) body.reasoning = { effort: 'low' };
+  const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+    method: 'POST', headers: { 'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json', 'X-Title': 'KUKU' }, body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error('OpenRouter error ' + res.status);
+  const j = await res.json();
+  return String(j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content || '').trim();
+}
+async function callAnthropic(key, model, sys, text, thinking) {
+  const body = { model: model || 'claude-3-5-haiku-latest', max_tokens: thinking ? 1500 : 500, messages: [{ role: 'user', content: text }] };
+  if (sys) body.system = sys;
+  if (thinking) body.thinking = { type: 'enabled', budget_tokens: 1024 }; else body.temperature = 0.7;
+  const res = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST', headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' }, body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error('Anthropic error ' + res.status);
+  const j = await res.json();
+  return (Array.isArray(j.content) ? j.content : []).filter((p) => p && p.type === 'text').map((p) => p.text).join('').trim();
+}
+async function callGemini(key, model, sys, text, thinking) {
+  const m = model || 'gemini-1.5-flash';
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent?key=${encodeURIComponent(key)}`;
+  const body = { contents: [{ role: 'user', parts: [{ text }] }], generationConfig: { maxOutputTokens: thinking ? 1500 : 500, temperature: 0.7 } };
+  if (sys) body.systemInstruction = { parts: [{ text: sys }] };
+  const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  if (!res.ok) throw new Error('Gemini error ' + res.status);
+  const j = await res.json();
+  return (((j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || []).map((p) => p.text || '').join('')).trim();
+}
+// Experimental: drive gemini.google.com with a saved Google session cookie (no key, uses the account's own plan).
+// Fragile by nature: Google may change this at any time or flag the account. Used only when it is chosen.
+async function callGeminiWeb(sess, text) {
+  if (!sess || !sess.psid) throw new Error('No Google session saved.');
+  const cookie = `__Secure-1PSID=${sess.psid}` + (sess.psidts ? `; __Secure-1PSIDTS=${sess.psidts}` : '');
+  const home = await fetch('https://gemini.google.com/app', { headers: { 'Cookie': cookie, 'User-Agent': UA } });
+  const html = await home.text();
+  const at = (html.match(/"SNlM0e":"(.*?)"/) || [])[1];
+  if (!at) throw new Error('Google session expired. Re-save the cookie from gemini.google.com.');
+  const reqData = JSON.stringify([null, JSON.stringify([[String(text)], null, null])]);
+  const form = new URLSearchParams({ 'f.req': reqData, at });
+  const qs = new URLSearchParams({ bl: 'boq_assistant-bard-web-server_20240625.13_p0', _reqid: String(Math.floor(Math.random() * 9000) + 1000), rt: 'c' });
+  const res = await fetch('https://gemini.google.com/_/BardChatUi/data/assistant.lamda.BardFrontendService/StreamGenerate?' + qs.toString(), {
+    method: 'POST', headers: { 'Cookie': cookie, 'User-Agent': UA, 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' }, body: form.toString(),
+  });
+  const body = await res.text();
+  for (const line of body.split('\n')) {
+    const s = line.trim();
+    if (!s.startsWith('[[')) continue;
+    try {
+      for (const row of JSON.parse(s)) {
+        if (row[0] !== 'wrb.fr' || !row[2]) continue;
+        const parsed = JSON.parse(row[2]);
+        const ans = parsed && parsed[4] && parsed[4][0] && parsed[4][0][1] && parsed[4][0][1][0];
+        if (ans) return String(ans).trim();
+      }
+    } catch {}
+  }
+  throw new Error('Gemini web gave no answer (the format may have changed).');
+}
+
+// --- the brain. Picks the provider for this role and returns its text, or throws when it could not answer.
 async function ask(role, userText, sysOverride) {
-  if (!store.key) throw new Error('No AI key set.');
+  const keys = keysFor(ownerOf(role.email));
+  const provider = role.provider || 'openrouter';
   const sys = sysOverride || [
     role.persona ? `You are this account. Personality and voice: ${role.persona}` : 'You are a friendly account.',
     role.rules ? `What you may do: ${role.rules}` : '',
@@ -57,22 +145,22 @@ async function ask(role, userText, sysOverride) {
     `If a request is outside what you may do, reply with exactly: ${role.refusal}`,
     'Keep replies short and human, like a chat message. Never say you are an AI or a bot.',
   ].filter(Boolean).join('\n\n');
+  const text = String(userText || '').slice(0, 2000);
   const chain = [role.model, ...(role.fallbacks || [])].map((m) => String(m || '').trim()).filter(Boolean);
-  if (!chain.length) throw new Error('No model chosen for this account.');
-  const body = {
-    models: chain,
-    messages: [{ role: 'system', content: sys }, { role: 'user', content: String(userText || '').slice(0, 2000) }],
-    temperature: 0.7, max_tokens: 500,
-  };
-  if (role.thinking) body.reasoning = { effort: 'low' };
-  const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-    method: 'POST',
-    headers: { 'Authorization': 'Bearer ' + store.key, 'Content-Type': 'application/json', 'X-Title': 'KUKU' },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) throw new Error('Brain error ' + res.status);
-  const j = await res.json();
-  return String(j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content || '').trim();
+
+  if (provider === 'gemini_web') return await callGeminiWeb(keys.geminiSession, (sys ? sys + '\n\n' : '') + text);
+  if (provider === 'anthropic') {
+    if (!keys.anthropic) throw new Error('No Anthropic key set for this account.');
+    let err; for (const m of (chain.length ? chain : ['claude-3-5-haiku-latest'])) { try { const r = await callAnthropic(keys.anthropic, m, sys, text, role.thinking); if (r) return r; } catch (e) { err = e; } }
+    throw err || new Error('Anthropic gave no answer.');
+  }
+  if (provider === 'gemini') {
+    if (!keys.gemini) throw new Error('No Gemini key set for this account.');
+    let err; for (const m of (chain.length ? chain : ['gemini-1.5-flash'])) { try { const r = await callGemini(keys.gemini, m, sys, text, role.thinking); if (r) return r; } catch (e) { err = e; } }
+    throw err || new Error('Gemini gave no answer.');
+  }
+  if (!keys.openrouter) throw new Error('No OpenRouter key set for this account.');
+  return await callOpenRouter(keys.openrouter, chain, sys, text, role.thinking);
 }
 
 // --- post as a given account (not the main one): the same call the app uses, with this account's token.
@@ -190,7 +278,7 @@ async function compile(email, prompt) {
     'Use only the triggers and actions listed. Keep it minimal. ' +
     'For a reply, first an "ai" step with into "reply", then send_message with text "{{reply}}". ' +
     'For posting what people send (a confession box), use create_post with the sender text, and do not reply.\n\n' + catalogueText();
-  const raw = await ask({ model: role.model, fallbacks: role.fallbacks, persona: '', rules: '', knowledge: '', refusal: '', thinking: false, _sys: sys }, prompt, sys);
+  const raw = await ask({ email, provider: role.provider, model: role.model, fallbacks: role.fallbacks, persona: '', rules: '', knowledge: '', refusal: '', thinking: false }, prompt, sys);
   let parsed; try { parsed = JSON.parse(raw.replace(/^```json\s*|\s*```$/g, '').trim()); } catch { throw new Error('The brain did not return a clean workflow. Try rewording.'); }
   const rules = (Array.isArray(parsed.rules) ? parsed.rules : []).filter((r) => TRIGGERS[r.on]).slice(0, 20).map((r) => ({
     on: r.on, do: (Array.isArray(r.do) ? r.do : []).filter((s) => ACTIONS[s.action]).slice(0, 10),
@@ -321,14 +409,46 @@ function boot() { loop().catch(() => { running = false; }); }
 
 // --- config surface for the server
 const publicRole = (r) => ({ ...r, _state: undefined, _counters: undefined, followers: (r._state && r._state.followers.length) || 0 });
-function listRoles() {
-  return { hasKey: Boolean(store.key), canCard: canRenderCard(), roles: Object.values(store.roles).map(publicRole), running, beat, models: MODELS, log: logs.slice(0, 80) };
+const maskKey = (k) => { k = String(k || ''); return k ? k.slice(0, 4) + '…' + k.slice(-4) : ''; };
+// What one app user's provider setup looks like (never the raw key). 'shared' marks the admin's OpenRouter fallback.
+function userProviders(userId) {
+  const own = store.providers[userId || ''] || {};
+  const k = keysFor(userId);
+  return {
+    openrouter: { set: Boolean(k.openrouter), masked: maskKey(k.openrouter), shared: !own.openrouter && Boolean(store.key) },
+    anthropic: { set: Boolean(own.anthropic), masked: maskKey(own.anthropic) },
+    gemini: { set: Boolean(own.gemini), masked: maskKey(own.gemini) },
+    gemini_web: { set: Boolean(own.geminiSession && own.geminiSession.psid) },
+  };
+}
+function hasAnyProvider(userId) { const k = keysFor(userId); return Boolean(k.openrouter || k.anthropic || k.gemini || (k.geminiSession && k.geminiSession.psid)); }
+// Save a provider's key for this user. gemini_web takes { psid, psidts } in extra; the others take value.
+function setProvider(userId, provider, value, extra) {
+  userId = userId || '';
+  const p = store.providers[userId] || (store.providers[userId] = {});
+  if (provider === 'gemini_web') {
+    const psid = String((extra && extra.psid) || '').trim();
+    if (psid) p.geminiSession = { psid, psidts: String((extra && extra.psidts) || '').trim() }; else delete p.geminiSession;
+  } else if (['openrouter', 'anthropic', 'gemini'].includes(provider)) {
+    const v = String(value || '').trim();
+    if (v) p[provider] = v; else delete p[provider];
+  } else throw new Error('Unknown provider.');
+  if (!Object.keys(p).length) delete store.providers[userId];
+  save(); return true;
+}
+function listRoles(userId) {
+  return {
+    hasKey: hasAnyProvider(userId), hasAny: hasAnyProvider(userId), providers: userProviders(userId),
+    canCard: canRenderCard(), roles: Object.values(store.roles).map(publicRole), running, beat,
+    models: MODELS, providerModels: PROVIDER_MODELS, log: logs.slice(0, 80),
+  };
 }
 function getRole(email) { const r = store.roles[String(email).toLowerCase()]; return r ? publicRole(r) : publicRole(blankRole(email)); }
 function setRole(email, patch) {
   email = String(email).toLowerCase();
   const r = store.roles[email] || (store.roles[email] = blankRole(email));
   for (const k of ['enabled', 'model', 'thinking', 'persona', 'rules', 'knowledge', 'refusal']) if (patch[k] !== undefined) r[k] = patch[k];
+  if (['openrouter', 'anthropic', 'gemini', 'gemini_web'].includes(patch.provider)) r.provider = patch.provider;
   if (patch.mode === 'simple' || patch.mode === 'workflow') r.mode = patch.mode;
   if (Array.isArray(patch.fallbacks)) r.fallbacks = patch.fallbacks.map(String).filter(Boolean);
   if (patch.hours) r.hours = { from: Math.max(0, Math.min(24, patch.hours.from | 0)), to: Math.max(0, Math.min(24, patch.hours.to | 0)) };
@@ -342,4 +462,4 @@ function hasKey() { return Boolean(store.key); }
 function rawKey() { return store.key || ''; }
 function maskedKey() { const k = store.key || ''; return k ? k.slice(0, 6) + '…' + k.slice(-4) : ''; }
 
-module.exports = { setAccountProvider, boot, listRoles, getRole, setRole, removeRole, setKey, hasKey, rawKey, maskedKey, compile, catalogue: catalogueText };
+module.exports = { setAccountProvider, boot, listRoles, getRole, setRole, removeRole, setKey, hasKey, rawKey, maskedKey, userProviders, setProvider, hasAnyProvider, compile, catalogue: catalogueText };

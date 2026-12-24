@@ -107,10 +107,10 @@ async function removeUser(id, me) {
 
 
 /* ---- what each person may use. No list saved = everything (older users keep working); the admin always has everything. ---- */
-const FEATURES = ['views', 'likes', 'follow', 'moments', 'chats', 'grabber', 'accounts', 'create', 'proxies'];
+const FEATURES = ['views', 'likes', 'follow', 'moments', 'chats', 'grabber', 'accounts', 'create', 'proxies', 'ai'];
 // path prefix -> feature (the first match wins, so the longer prefixes go first)
 const AREAS = [
-  ['/api/people/notices', 'chats'], ['/api/accounts/create', 'create'], ['/api/accounts', 'accounts'], ['/api/groups', 'chats'], ['/api/social', 'follow'],
+  ['/api/people/notices', 'chats'], ['/api/accounts/create', 'create'], ['/api/accounts', 'accounts'], ['/api/agent', 'ai'], ['/api/groups', 'chats'], ['/api/social', 'follow'],
   ['/api/likes', 'likes'], ['/api/grabber', 'grabber'], ['/api/proxy', 'proxies'], ['/api/people', 'moments'],
   ['/api/start', 'views'], ['/api/stop', 'views'], ['/api/status', 'views'], ['/api/history', 'views'], ['/api/search', 'views'], ['/api/detail', 'views'],
 ];

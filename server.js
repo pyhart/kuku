@@ -787,18 +787,26 @@ const server = http.createServer(async (req, res) => {
     // AI accounts: roles for any signed-in user; the brain key is admin only.
     if (url.pathname.startsWith('/api/agent')) {
       const ag = require('./agent');
+      const uid = auth.who(req);
       try {
-        if (url.pathname === '/api/agent' && req.method === 'GET') return json(res, 200, ag.listRoles());
+        if (url.pathname === '/api/agent' && req.method === 'GET') return json(res, 200, ag.listRoles(uid));
         if (url.pathname === '/api/agent/role' && req.method === 'GET') return json(res, 200, ag.getRole(url.searchParams.get('email') || ''));
         if (url.pathname === '/api/agent/role' && req.method === 'POST') { const b = await readBody(req); return json(res, 200, ag.setRole(b.email, b)); }
         if (url.pathname === '/api/agent/role/remove' && req.method === 'POST') { const b = await readBody(req); return json(res, 200, { ok: ag.removeRole(b.email) }); }
         if (url.pathname === '/api/agent/compile' && req.method === 'POST') { const b = await readBody(req); return json(res, 200, await ag.compile(b.email, b.prompt)); }
+        // Each user's own provider keys (OpenRouter, Anthropic, Gemini key, Gemini session). Never returns a raw key.
+        if (url.pathname === '/api/agent/providers' && req.method === 'GET') return json(res, 200, { providers: ag.userProviders(uid), hasAny: ag.hasAnyProvider(uid) });
+        if (url.pathname === '/api/agent/providers' && req.method === 'POST') {
+          const b = await readBody(req); ag.setProvider(uid, b.provider, b.value, { psid: b.psid, psidts: b.psidts });
+          return json(res, 200, { ok: true, providers: ag.userProviders(uid), hasAny: ag.hasAnyProvider(uid) });
+        }
+        // Legacy single key: now the admin's shared OpenRouter fallback that every user falls back to.
         if (url.pathname === '/api/agent/key' && req.method === 'GET') {
-          const admin = auth.isAdmin(auth.who(req));
+          const admin = auth.isAdmin(uid);
           return json(res, 200, { hasKey: ag.hasKey(), admin, key: admin ? ag.rawKey() : ag.maskedKey() });
         }
         if (url.pathname === '/api/agent/key' && req.method === 'POST') {
-          if (!auth.isAdmin(auth.who(req))) return json(res, 403, { error: 'Only the admin can add the AI key.' });
+          if (!auth.isAdmin(uid)) return json(res, 403, { error: 'Only the admin can set the shared key.' });
           const b = await readBody(req); ag.setKey(b.key); return json(res, 200, { ok: true, hasKey: ag.hasKey() });
         }
       } catch (e) { return json(res, 400, { error: e.message }); }

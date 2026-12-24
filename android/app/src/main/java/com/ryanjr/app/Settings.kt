@@ -90,7 +90,7 @@ private val menuGroups = listOf(
 @Composable
 fun SettingsScreen(open: (String) -> Unit, me: () -> Unit, back: (() -> Unit)? = null) {
     LaunchedEffect(Unit) { Access.refresh() }
-    val needs = mapOf("grabber" to "grabber", "follow" to "follow", "newacct" to "create", "proxies" to "proxies")
+    val needs = mapOf("grabber" to "grabber", "follow" to "follow", "agents" to "ai", "newacct" to "create", "proxies" to "proxies")
     val ownerOnly = listOf("logs", "workers", "users", "gmail")
     var idx = 0
     Screen("Settings", back) {
