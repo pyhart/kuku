@@ -157,26 +157,38 @@ private fun ProviderEditor(p: Prov, wasSet: Boolean, saved: () -> Unit) {
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
     var v by remember { mutableStateOf("") }
-    var psid by remember { mutableStateOf("") }
-    var psidts by remember { mutableStateOf("") }
+    var cookie by remember { mutableStateOf("") }
     var reveal by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf("") }
+    var manual by remember { mutableStateOf(false) }
+    var login by remember { mutableStateOf(false) }
+
+    fun connectCookie(fullCookie: String) {
+        scope.launch {
+            try { Api.post("/api/agent/providers", obj("provider" to p.key, "cookie" to fullCookie)); toast(ctx, "Connected"); saved() }
+            catch (e: ApiError) { err = e.message ?: "Could not save" }
+        }
+    }
+    if (login) GeminiWebLogin({ login = false }) { fullCookie -> login = false; connectCookie(fullCookie) }
+
     Column(Modifier.fillMaxWidth().padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (p.key == "gemini_web") {
-            OutlinedTextField(psid, { psid = it.trim() }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("__Secure-1PSID") }, visualTransformation = if (reveal) androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation(), trailingIcon = { IconButton({ reveal = !reveal }) { Icon(if (reveal) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, "Show") } })
-            OutlinedTextField(psidts, { psidts = it.trim() }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("__Secure-1PSIDTS (optional)") })
+            Button({ login = true }, Modifier.fillMaxWidth()) {
+                Icon(Icons.Rounded.Login, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Log in with Google")
+            }
+            TextButton({ manual = !manual }) { Text(if (manual) "Hide manual entry" else "Paste the Cookie header instead") }
+            if (manual) {
+                OutlinedTextField(cookie, { cookie = it.trim() }, Modifier.fillMaxWidth(), minLines = 2, label = { Text("Full Cookie header from gemini.google.com") }, visualTransformation = if (reveal) androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation(), trailingIcon = { IconButton({ reveal = !reveal }) { Icon(if (reveal) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, "Show") } })
+                ErrorLine(err)
+                Button({ connectCookie(cookie) }, enabled = cookie.isNotBlank()) { Text("Save") }
+            } else ErrorLine(err)
         } else {
             OutlinedTextField(v, { v = it.trim() }, Modifier.fillMaxWidth(), singleLine = true, label = { Text(if (wasSet) "Replace key" else "API key") }, visualTransformation = if (reveal) androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation(), trailingIcon = { IconButton({ reveal = !reveal }) { Icon(if (reveal) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, "Show") } })
+            ErrorLine(err)
+            Button({
+                scope.launch { try { Api.post("/api/agent/providers", obj("provider" to p.key, "value" to v)); toast(ctx, "Saved"); saved() } catch (e: ApiError) { err = e.message ?: "Could not save" } }
+            }, enabled = v.isNotBlank()) { Text("Save") }
         }
-        ErrorLine(err)
-        Button({
-            scope.launch {
-                try {
-                    val body = if (p.key == "gemini_web") obj("provider" to p.key, "psid" to psid, "psidts" to psidts) else obj("provider" to p.key, "value" to v)
-                    Api.post("/api/agent/providers", body); toast(ctx, "Saved"); saved()
-                } catch (e: ApiError) { err = e.message ?: "Could not save" }
-            }
-        }, enabled = if (p.key == "gemini_web") psid.isNotBlank() else v.isNotBlank()) { Text("Save") }
     }
 }
 
@@ -217,6 +229,7 @@ private fun RoleEditor(email: String, name: String, agentData: JSONObject?, hasK
     var workflow by remember { mutableStateOf(d.optJSONObject("workflow")) }
     var compiling by remember { mutableStateOf(false) }
     var compileErr by remember { mutableStateOf("") }
+    var useTemplate by remember { mutableStateOf(false) }
 
     fun apply(template: String) {
         when (template) {
@@ -255,11 +268,16 @@ private fun RoleEditor(email: String, name: String, agentData: JSONObject?, hasK
             }
         }
         if (mode == "simple") {
-            item { SectionTitle("Start from") }
             item {
+                Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Build your own, or", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    TextButton({ useTemplate = !useTemplate }, contentPadding = PaddingValues(horizontal = 6.dp)) { Text(if (useTemplate) "hide templates" else "start from a template") }
+                }
+            }
+            if (useTemplate) item {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AssistChip({ apply("confession") }, { Text("Confession") }, leadingIcon = { Icon(Icons.Rounded.Lock, null, Modifier.size(16.dp)) })
-                    AssistChip({ apply("consultant") }, { Text("Consultant") }, leadingIcon = { Icon(Icons.Rounded.SupportAgent, null, Modifier.size(16.dp)) })
+                    AssistChip({ apply("confession"); useTemplate = false }, { Text("Confession") }, leadingIcon = { Icon(Icons.Rounded.Lock, null, Modifier.size(16.dp)) })
+                    AssistChip({ apply("consultant"); useTemplate = false }, { Text("Consultant") }, leadingIcon = { Icon(Icons.Rounded.SupportAgent, null, Modifier.size(16.dp)) })
                 }
             }
             item { SectionTitle("What it does") }

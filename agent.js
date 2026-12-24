@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const mt = require('./mt');
 const groups = require('./groups');
+const crypto = require('crypto');
 
 const FILE = path.join(__dirname, '.agents.json');
 const enc = encodeURIComponent;
@@ -106,32 +107,57 @@ async function callGemini(key, model, sys, text, thinking) {
 // Experimental: drive gemini.google.com with a saved Google session cookie (no key, uses the account's own plan).
 // Fragile by nature: Google may change this at any time or flag the account. Used only when it is chosen.
 async function callGeminiWeb(sess, text) {
-  if (!sess || !sess.psid) throw new Error('No Google session saved.');
-  const cookie = `__Secure-1PSID=${sess.psid}` + (sess.psidts ? `; __Secure-1PSIDTS=${sess.psidts}` : '');
-  const home = await fetch('https://gemini.google.com/app', { headers: { 'Cookie': cookie, 'User-Agent': UA } });
+  if (!sess || !(sess.cookie || sess.psid)) throw new Error('No Google session saved.');
+  // Prefer the full cookie header captured by the in-app login; fall back to the two __Secure cookies.
+  const cookie = sess.cookie ? sess.cookie : (`__Secure-1PSID=${sess.psid}` + (sess.psidts ? `; __Secure-1PSIDTS=${sess.psidts}` : ''));
+  const H = { 'Cookie': cookie, 'User-Agent': UA };
+  // Google's RPC endpoints want a SAPISIDHASH auth header derived from the SAPISID cookie.
+  const origin = 'https://gemini.google.com';
+  const cval = (n) => { const m = cookie.match(new RegExp('(?:^|;\\s*)' + n.replace(/-/g, '\\-') + '=([^;]+)')); return m ? m[1] : ''; };
+  const ts = Math.floor(Date.now() / 1000);
+  const sha1 = (s) => crypto.createHash('sha1').update(s).digest('hex');
+  const hp = [];
+  const sapi = cval('SAPISID'); if (sapi) hp.push('SAPISIDHASH ' + ts + '_' + sha1(ts + ' ' + sapi + ' ' + origin));
+  const p1 = cval('__Secure-1PAPISID'); if (p1) hp.push('SAPISID1PHASH ' + ts + '_' + sha1(ts + ' ' + p1 + ' ' + origin));
+  const p3 = cval('__Secure-3PAPISID'); if (p3) hp.push('SAPISID3PHASH ' + ts + '_' + sha1(ts + ' ' + p3 + ' ' + origin));
+  const authHeader = hp.join(' ');
+  const home = await fetch('https://gemini.google.com/app', { headers: H });
   const html = await home.text();
   const at = (html.match(/"SNlM0e":"(.*?)"/) || [])[1];
-  if (!at) throw new Error('Google session expired. Re-save the cookie from gemini.google.com.');
-  const reqData = JSON.stringify([null, JSON.stringify([[String(text)], null, null])]);
-  const form = new URLSearchParams({ 'f.req': reqData, at });
-  const qs = new URLSearchParams({ bl: 'boq_assistant-bard-web-server_20240625.13_p0', _reqid: String(Math.floor(Math.random() * 9000) + 1000), rt: 'c' });
+  if (!at) throw new Error('Google session expired. Log in again under AI providers.');
+  const bl = (html.match(/"cfb2h":"(.*?)"/) || [])[1] || '';
+  const fsid = (html.match(/"FdrFJe":"(.*?)"/) || [])[1] || '';
+  const lang = (html.match(/"TuX5cc":"(.*?)"/) || [])[1] || 'en';
+  // The real request shape used by the web app (mirrors HanaokaYuzu/Gemini-API): an 81-slot array.
+  const inner = new Array(81).fill(null);
+  inner[0] = [String(text), 0, null, [], null, null, 0];
+  inner[1] = [lang];
+  inner[2] = ['', '', '', null, null, null, null, null, null, ''];
+  inner[6] = [1]; inner[7] = 1; inner[10] = 1; inner[11] = 0;
+  inner[17] = [[0]]; inner[18] = 0; inner[27] = 1; inner[30] = [4]; inner[41] = [1];
+  inner[53] = 0; inner[59] = crypto.randomUUID().toUpperCase(); inner[61] = [];
+  inner[68] = 1; inner[79] = 1; inner[80] = 1;
+  const freq = JSON.stringify([null, JSON.stringify(inner)]);
+  const qs = new URLSearchParams({ hl: lang, _reqid: String(Math.floor(Math.random() * 90000) + 10000), rt: 'c' });
+  if (bl) qs.set('bl', bl);
+  if (fsid) qs.set('f.sid', fsid);
   const res = await fetch('https://gemini.google.com/_/BardChatUi/data/assistant.lamda.BardFrontendService/StreamGenerate?' + qs.toString(), {
-    method: 'POST', headers: { 'Cookie': cookie, 'User-Agent': UA, 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' }, body: form.toString(),
+    method: 'POST',
+    headers: { ...H, 'Content-Type': 'application/x-www-form-urlencoded;charset=utf-8', 'Origin': 'https://gemini.google.com', 'Referer': 'https://gemini.google.com/', 'X-Same-Domain': '1', 'x-goog-ext-525005358-jspb': JSON.stringify([crypto.randomUUID(), 1]), ...(authHeader ? { 'Authorization': authHeader, 'X-Goog-AuthUser': '0' } : {}) },
+    body: new URLSearchParams({ at, 'f.req': freq }).toString(),
   });
   const body = await res.text();
   for (const line of body.split('\n')) {
     const s = line.trim();
-    if (!s.startsWith('[[')) continue;
-    try {
-      for (const row of JSON.parse(s)) {
-        if (row[0] !== 'wrb.fr' || !row[2]) continue;
-        const parsed = JSON.parse(row[2]);
-        const ans = parsed && parsed[4] && parsed[4][0] && parsed[4][0][1] && parsed[4][0][1][0];
-        if (ans) return String(ans).trim();
-      }
-    } catch {}
+    if (!s.startsWith('[')) continue;
+    let arr; try { arr = JSON.parse(s); } catch { continue; }
+    const rows = Array.isArray(arr[0]) ? arr : [arr];
+    for (const row of rows) {
+      if (!Array.isArray(row) || typeof row[2] !== 'string') continue;
+      try { const p = JSON.parse(row[2]); const ans = p && p[4] && p[4][0] && p[4][0][1] && p[4][0][1][0]; if (ans) return String(ans).trim(); } catch {}
+    }
   }
-  throw new Error('Gemini web gave no answer (the format may have changed).');
+  throw new Error('Gemini web gave no answer.');
 }
 
 // --- the brain. Picks the provider for this role and returns its text, or throws when it could not answer.
@@ -418,17 +444,20 @@ function userProviders(userId) {
     openrouter: { set: Boolean(k.openrouter), masked: maskKey(k.openrouter), shared: !own.openrouter && Boolean(store.key) },
     anthropic: { set: Boolean(own.anthropic), masked: maskKey(own.anthropic) },
     gemini: { set: Boolean(own.gemini), masked: maskKey(own.gemini) },
-    gemini_web: { set: Boolean(own.geminiSession && own.geminiSession.psid) },
+    gemini_web: { set: Boolean(own.geminiSession && (own.geminiSession.cookie || own.geminiSession.psid)) },
   };
 }
-function hasAnyProvider(userId) { const k = keysFor(userId); return Boolean(k.openrouter || k.anthropic || k.gemini || (k.geminiSession && k.geminiSession.psid)); }
-// Save a provider's key for this user. gemini_web takes { psid, psidts } in extra; the others take value.
+function hasAnyProvider(userId) { const k = keysFor(userId); return Boolean(k.openrouter || k.anthropic || k.gemini || (k.geminiSession && (k.geminiSession.cookie || k.geminiSession.psid))); }
+// Save a provider's key for this user. gemini_web takes { cookie } (full header) or { psid, psidts } in extra; the others take value.
 function setProvider(userId, provider, value, extra) {
   userId = userId || '';
   const p = store.providers[userId] || (store.providers[userId] = {});
   if (provider === 'gemini_web') {
+    const cookie = String((extra && extra.cookie) || '').trim();
     const psid = String((extra && extra.psid) || '').trim();
-    if (psid) p.geminiSession = { psid, psidts: String((extra && extra.psidts) || '').trim() }; else delete p.geminiSession;
+    if (cookie) p.geminiSession = { cookie };
+    else if (psid) p.geminiSession = { psid, psidts: String((extra && extra.psidts) || '').trim() };
+    else delete p.geminiSession;
   } else if (['openrouter', 'anthropic', 'gemini'].includes(provider)) {
     const v = String(value || '').trim();
     if (v) p[provider] = v; else delete p[provider];

@@ -797,7 +797,7 @@ const server = http.createServer(async (req, res) => {
         // Each user's own provider keys (OpenRouter, Anthropic, Gemini key, Gemini session). Never returns a raw key.
         if (url.pathname === '/api/agent/providers' && req.method === 'GET') return json(res, 200, { providers: ag.userProviders(uid), hasAny: ag.hasAnyProvider(uid) });
         if (url.pathname === '/api/agent/providers' && req.method === 'POST') {
-          const b = await readBody(req); ag.setProvider(uid, b.provider, b.value, { psid: b.psid, psidts: b.psidts });
+          const b = await readBody(req); ag.setProvider(uid, b.provider, b.value, { cookie: b.cookie, psid: b.psid, psidts: b.psidts });
           return json(res, 200, { ok: true, providers: ag.userProviders(uid), hasAny: ag.hasAnyProvider(uid) });
         }
         // Legacy single key: now the admin's shared OpenRouter fallback that every user falls back to.
