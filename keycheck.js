@@ -61,6 +61,41 @@ function relaySettings() { const c = cfg(); return { key: c.relayKey || '', on: 
 function saveRelayKey(key) { if (key) writeCfg({ ...readCfg(), relayKey: String(key) }); }
 function bootUrl() { try { return JSON.parse(fs.readFileSync(path.join(__dirname, 'defaults.json'), 'utf8')).bootUrl || ''; } catch { return ''; } }
 
+/* ------------------------------------------------------------ device locks
+ * Mirror of the license API rules (jules-api/lib/devices.js, keep in sync):
+ *   deviceLock  - false means any device may run the key. Missing = locked.
+ *   maxDevices  - how many devices a locked key allows. Missing = 1.
+ *   hwid        - the first device; extraHwids - the rest, in join order.
+ * Old keys have only `hwid`, so they stay locked to one device. */
+const MAX_LIMIT = 1000;
+const isValidLimit = (n) => Number.isInteger(n) && n >= 1 && n <= MAX_LIMIT;
+const isLocked = (lic) => lic.deviceLock !== false;
+const deviceLimit = (lic) => (isValidLimit(lic.maxDevices) ? lic.maxDevices : 1);
+const getDevices = (lic) => [...new Set([lic.hwid, ...(lic.extraHwids || [])].filter(Boolean))];
+
+// 'ok' = may run, 'claim' = new device with a free slot, 'mismatch' = refused.
+function checkDevice(lic, id) {
+  if (!isLocked(lic)) return 'ok';
+  const devices = getDevices(lic);
+  const limit = deviceLimit(lic);
+  if (id && devices.slice(0, limit).includes(id)) return 'ok';   // a lowered limit keeps only the first devices
+  if (!id) return devices.length ? 'mismatch' : 'ok';
+  return devices.length < limit ? 'claim' : 'mismatch';
+}
+// Takes a free slot atomically, so two devices cannot both grab the last one. Returns true if this device may run.
+async function claimDevice(licenses, lic, id) {
+  for (let attempt = 0; lic && attempt < 5; attempt++) {
+    const state = checkDevice(lic, id);
+    if (state !== 'claim') return state === 'ok';
+    const r = !lic.hwid
+      ? await licenses.updateOne({ _id: lic._id, hwid: { $in: [null, ''] } }, { $set: { hwid: id } })
+      : await licenses.updateOne({ _id: lic._id, hwid: lic.hwid, [`extraHwids.${deviceLimit(lic) - 2}`]: { $exists: false } }, { $addToSet: { extraHwids: id } });
+    if (r.matchedCount === 1) return true;
+    lic = await licenses.findOne({ _id: lic._id });
+  }
+  return false;
+}
+
 /* ---------------------------------------------------------------- validation */
 const MESSAGES = {
   key_required: 'Enter your license key.',
@@ -85,21 +120,20 @@ async function check(key, { log = false } = {}) {
   if (!lic.isActive) return { ok: false, code: 'key_inactive' };
 
   const me = hwid();
-  const updates = {};
-  if (!lic.hwid) { updates.hwid = me; lic.hwid = me; }
-  else if (lic.hwid !== me) return { ok: false, code: 'hwid_mismatch' };   // only the owner can free a lock
 
+  // Expiry first, so a device slot is never claimed for an already-expired key.
   const now = new Date();
   let expiry = lic.expiresAt ? new Date(lic.expiresAt) : null;
   if (lic.type === 'timer') {
     if (!lic.firstUsedAt) {
       expiry = new Date(now.getTime() + (Number(lic.durationMinutes) || 1440) * 60000);
-      updates.firstUsedAt = now;
-      updates.expiresAt = expiry;
+      await licenses.updateOne({ _id: lic._id }, { $set: { firstUsedAt: now, expiresAt: expiry } });
+      lic.firstUsedAt = now; lic.expiresAt = expiry;
     } else if (!expiry || now > expiry) return { ok: false, code: 'key_expired' };
   } else if (expiry && now > expiry) return { ok: false, code: 'key_expired' };
 
-  if (Object.keys(updates).length) await licenses.updateOne({ _id: lic._id }, { $set: updates });
+  // Device lock: honour deviceLock/maxDevices and take a free slot atomically if this is a new allowed device.
+  if (!(await claimDevice(licenses, lic, me))) return { ok: false, code: 'hwid_mismatch' };
   if (log) {
     try { await d.collection('logs').insertOne({ licenseId: lic._id, action: 'VALIDATE_SUCCESS', details: { app: PRODUCT, hwid: me }, hwid: me, timestamp: now }); } catch {}
   }
