@@ -74,6 +74,7 @@ private val menu = listOf(
     Triple("speed", "Performance", Icons.Rounded.Speed),
     Triple("update", "Update", Icons.Rounded.SystemUpdate),
     Triple("license", "License", Icons.Rounded.Key),
+    Triple("backup", "Backup and restore", Icons.Rounded.Backup),
     Triple("login", "App login", Icons.Rounded.Lock),
     Triple("users", "Users", Icons.Rounded.SupervisedUserCircle),
     Triple("logs", "Logs", Icons.Rounded.Article),
@@ -84,14 +85,14 @@ private val menuGroups = listOf(
     "Tools" to listOf("grabber", "follow", "agents", "procs"),
     "Accounts" to listOf("newacct", "kuku", "gmail", "proxies", "workers"),
     "App" to listOf("look", "notify", "storylang", "bonus", "speed", "update"),
-    "Access" to listOf("license", "login", "users", "logs"),
+    "Access" to listOf("license", "backup", "login", "users", "logs"),
 )
 
 @Composable
 fun SettingsScreen(open: (String) -> Unit, me: () -> Unit, back: (() -> Unit)? = null) {
     LaunchedEffect(Unit) { Access.refresh() }
     val needs = mapOf("grabber" to "grabber", "follow" to "follow", "agents" to "ai", "newacct" to "create", "proxies" to "proxies")
-    val ownerOnly = listOf("logs", "workers", "users", "gmail")
+    val ownerOnly = listOf("logs", "workers", "users", "gmail", "backup")
     var idx = 0
     Screen("Settings", back) {
         item { IconRow(0, 1, Icons.Rounded.AccountCircle, "Profile", Api.user, onClick = me) }
@@ -129,6 +130,45 @@ fun SettingsPage(id: String, back: () -> Unit) {
         "logs" -> LogsScreen(back)
         "workers" -> WorkersPage(back)
         "users" -> UsersPage(back)
+        "backup" -> BackupPage(back)
+    }
+}
+
+/** A full backup of the setup: accounts, AI roles (with keys and the Gemini login) and settings.
+ *  The license is not included, so this machine keeps its own and the check still runs. Restore needs a server restart. */
+@Composable
+fun BackupPage(back: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
+    var busy by remember { mutableStateOf(false) }
+    var pending by remember { mutableStateOf("") }
+    val create = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        val data = pending; pending = ""
+        if (uri != null && data.isNotEmpty()) scope.launch {
+            try { ctx.contentResolver.openOutputStream(uri)!!.use { it.write(data.toByteArray()) }; toast(ctx, "Backup saved") }
+            catch (e: Exception) { toast(ctx, "Could not save the file") }
+        }
+    }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) scope.launch {
+            busy = true
+            try {
+                val t = ctx.contentResolver.openInputStream(uri)!!.use { String(it.readBytes()) }
+                val r = Api.post("/api/backup/import", JSONObject(t))
+                toast(ctx, "Restored ${r.optJSONArray("restored")?.length() ?: 0} files. Restart the server to apply.")
+            } catch (e: Exception) { toast(ctx, (e as? ApiError)?.message ?: "Could not read the file") }
+            busy = false
+        }
+    }
+    Screen("Backup and restore", back) {
+        item { Text("A full backup of your accounts, your AI setup (provider keys and the saved Gemini login) and settings, as one file. The license is not included, so this computer keeps its own and the license check still works. Restoring replaces the setup; restart the server afterwards to load it.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(4.dp)) }
+        item {
+            IconRow(0, 2, Icons.Rounded.Upload, "Export a backup", "Save a .json file") {
+                if (busy) return@IconRow
+                scope.launch { try { pending = Api.text("/api/backup/export"); create.launch("kuku-backup.json") } catch (e: ApiError) { toast(ctx, e.message ?: "Could not export") } }
+            }
+        }
+        item { IconRow(1, 2, Icons.Rounded.Download, "Restore from a backup", if (busy) "Restoring…" else "Pick a .json file") { if (!busy) pick.launch("application/json") } }
     }
 }
 

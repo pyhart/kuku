@@ -229,12 +229,18 @@ private fun RoleEditor(email: String, name: String, agentData: JSONObject?, hasK
     var workflow by remember { mutableStateOf(d.optJSONObject("workflow")) }
     var compiling by remember { mutableStateOf(false) }
     var compileErr by remember { mutableStateOf("") }
-    var useTemplate by remember { mutableStateOf(false) }
+    var picking by remember { mutableStateOf(false) }
 
     fun apply(template: String) {
         when (template) {
             "confession" -> { persona = "A warm, anonymous confession box. Never reveal who sent anything."; rules = "Post what people privately send as anonymous confessions. Do not chat back."; confession = true; replyDM = false; followBack = true; header = "Confession" }
             "consultant" -> { persona = "A calm, polite consultant who answers briefly and clearly."; rules = "Answer only questions about the service. Politely refuse anything else."; replyDM = true; confession = false; followBack = true }
+            "support" -> {
+                persona = "A friendly support agent. Write in very easy English, the simplest words you can. Keep every message short. No slang, no hard or technical words. Be calm, polite and helpful."
+                rules = "Help the person with their question about the service. Keep answers short and simple, one or two lines. If it is not about the service, kindly say you cannot help with that."
+                refusal = "Sorry, I can only help with questions about our service."
+                replyDM = true; confession = false; followBack = false
+            }
         }
     }
     fun doSave(afterClose: Boolean) {
@@ -254,7 +260,10 @@ private fun RoleEditor(email: String, name: String, agentData: JSONObject?, hasK
         }
     }
 
-    Screen(name, close, actions = { TextButton({ doSave(true) }, enabled = !busy) { Text("Save") } }) {
+    if (picking) { TemplatePicker({ picking = false }) { apply(it); picking = false }; return }
+
+    // Back saves first, so leaving the page keeps the changes (auto-save).
+    Screen(name, { if (busy) close() else doSave(true) }, actions = { TextButton({ doSave(true) }, enabled = !busy) { Text("Save") } }) {
         item {
             Seg(0, 1) {
                 TitleSub("Turn on", if (!hasKey && (replyDM)) "Needs the AI key" else "Runs on the server")
@@ -271,13 +280,7 @@ private fun RoleEditor(email: String, name: String, agentData: JSONObject?, hasK
             item {
                 Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Build your own, or", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    TextButton({ useTemplate = !useTemplate }, contentPadding = PaddingValues(horizontal = 6.dp)) { Text(if (useTemplate) "hide templates" else "start from a template") }
-                }
-            }
-            if (useTemplate) item {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AssistChip({ apply("confession"); useTemplate = false }, { Text("Confession") }, leadingIcon = { Icon(Icons.Rounded.Lock, null, Modifier.size(16.dp)) })
-                    AssistChip({ apply("consultant"); useTemplate = false }, { Text("Consultant") }, leadingIcon = { Icon(Icons.Rounded.SupportAgent, null, Modifier.size(16.dp)) })
+                    TextButton({ picking = true }, contentPadding = PaddingValues(horizontal = 6.dp)) { Text("start from a template") }
                 }
             }
             item { SectionTitle("What it does") }
@@ -367,6 +370,31 @@ private fun RoleEditor(email: String, name: String, agentData: JSONObject?, hasK
         }
         item {
             Button({ doSave(true) }, Modifier.fillMaxWidth().padding(top = 16.dp), enabled = !busy) { Text("Save role") }
+        }
+        item { Spacer(Modifier.height(24.dp)) }
+    }
+}
+
+/** A starting point for a role. Picking one fills persona, rules and triggers; everything stays editable. */
+private class Templ(val key: String, val title: String, val desc: String, val icon: androidx.compose.ui.graphics.vector.ImageVector)
+private val TEMPLATES = listOf(
+    Templ("support", "Support", "Replies like a support agent in very easy English. Short, simple, no slang. Answers messages.", Icons.Rounded.SupportAgent),
+    Templ("consultant", "Consultant", "Answers questions about your service, briefly and politely. Replies to messages, follows back.", Icons.Rounded.Person),
+    Templ("confession", "Confession box", "Posts what people privately send, anonymously. Follows back. Does not chat.", Icons.Rounded.Lock),
+)
+
+/** Its own page for choosing a template, instead of crowding the editor. */
+@Composable
+private fun TemplatePicker(back: () -> Unit, pick: (String) -> Unit) {
+    Screen("Templates", back) {
+        item { Text("Pick a starting point. It fills the persona, rules and triggers. You can change everything after.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 6.dp, start = 4.dp)) }
+        items(TEMPLATES.size) { i ->
+            val t = TEMPLATES[i]
+            Seg(i, TEMPLATES.size, { pick(t.key) }) {
+                Icon(t.icon, null); Spacer(Modifier.width(12.dp))
+                TitleSub(t.title, t.desc)
+                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
         item { Spacer(Modifier.height(24.dp)) }
     }

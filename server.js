@@ -314,13 +314,13 @@ runner.on('update', () => {
   }, 50);
 });
 
-function readBody(req) {
+function readBody(req, maxSize = 1e6) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
     req.on('data', (c) => {
       size += c.length;
-      if (size > 1e6) {
+      if (size > maxSize) {
         req.destroy();
         reject(new Error('Payload too large'));
         return;
@@ -709,6 +709,19 @@ const server = http.createServer(async (req, res) => {
         else return json(res, 404, { error: 'Not found' });
         return json(res, 200, { ok: true, users: auth.list() });
       } catch (e) { return json(res, 400, { ok: false, error: e.message }); }
+    }
+
+    /* ---------------- full backup / restore: only the admin ---------------- */
+    if (url.pathname.startsWith('/api/backup')) {
+      if (!auth.isAdmin(auth.who(req))) return json(res, 403, { error: 'Only the admin can back up or restore.' });
+      const backup = require('./backup');
+      if (url.pathname === '/api/backup/export' && req.method === 'GET') return json(res, 200, backup.exportAll());
+      if (url.pathname === '/api/backup/import' && req.method === 'POST') {
+        const b = await readBody(req, 50e6);   // backups can be large (many accounts)
+        try { return json(res, 200, { ok: true, restored: backup.importAll(b), restart: true }); }
+        catch (e) { return json(res, 400, { ok: false, error: e.message }); }
+      }
+      return json(res, 404, { error: 'Not found' });
     }
 
     /* ---------------- license (managed from Settings) ---------------- */
