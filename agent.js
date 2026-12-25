@@ -28,6 +28,7 @@ const PROVIDER_MODELS = {
   ],
   anthropic: ['claude-3-5-haiku-latest', 'claude-3-5-sonnet-latest', 'claude-sonnet-4-5', 'claude-3-haiku-20240307'],
   gemini: ['gemini-1.5-flash', 'gemini-1.5-flash-8b', 'gemini-2.0-flash', 'gemini-1.5-pro'],
+  groq: ['llama-3.1-8b-instant', 'llama-3.3-70b-versatile', 'openai/gpt-oss-20b', 'openai/gpt-oss-120b', 'gemma2-9b-it'],
   gemini_web: [],
 };
 const MODELS = PROVIDER_MODELS.openrouter;    // kept for the older /api/agent response shape
@@ -45,6 +46,7 @@ function keysFor(userId) {
     openrouter: String(p.openrouter || store.key || '').trim(),
     anthropic: String(p.anthropic || '').trim(),
     gemini: String(p.gemini || '').trim(),
+    groq: String(p.groq || '').trim(),
     geminiSession: p.geminiSession || null,
   };
 }
@@ -103,6 +105,16 @@ async function callGemini(key, model, sys, text, thinking) {
   if (!res.ok) throw new Error('Gemini error ' + res.status);
   const j = await res.json();
   return (((j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || []).map((p) => p.text || '').join('')).trim();
+}
+// Groq: OpenAI-compatible chat/completions, fast and free-tier. See console.groq.com for a key.
+async function callGroq(key, model, sys, text, thinking) {
+  const body = { model: model || 'llama-3.1-8b-instant', messages: [{ role: 'system', content: sys }, { role: 'user', content: text }], temperature: 0.7, max_tokens: thinking ? 1500 : 500 };
+  const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+    method: 'POST', headers: { 'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error('Groq error ' + res.status);
+  const j = await res.json();
+  return String(j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content || '').trim();
 }
 // Experimental: drive gemini.google.com with a saved Google session cookie (no key, uses the account's own plan).
 // Fragile by nature: Google may change this at any time or flag the account. Used only when it is chosen.
@@ -184,6 +196,11 @@ async function ask(role, userText, sysOverride) {
     if (!keys.gemini) throw new Error('No Gemini key set for this account.');
     let err; for (const m of (chain.length ? chain : ['gemini-1.5-flash'])) { try { const r = await callGemini(keys.gemini, m, sys, text, role.thinking); if (r) return r; } catch (e) { err = e; } }
     throw err || new Error('Gemini gave no answer.');
+  }
+  if (provider === 'groq') {
+    if (!keys.groq) throw new Error('No Groq key set for this account.');
+    let err; for (const m of (chain.length ? chain : ['llama-3.1-8b-instant'])) { try { const r = await callGroq(keys.groq, m, sys, text, role.thinking); if (r) return r; } catch (e) { err = e; } }
+    throw err || new Error('Groq gave no answer.');
   }
   if (!keys.openrouter) throw new Error('No OpenRouter key set for this account.');
   return await callOpenRouter(keys.openrouter, chain, sys, text, role.thinking);
@@ -444,10 +461,11 @@ function userProviders(userId) {
     openrouter: { set: Boolean(k.openrouter), masked: maskKey(k.openrouter), shared: !own.openrouter && Boolean(store.key) },
     anthropic: { set: Boolean(own.anthropic), masked: maskKey(own.anthropic) },
     gemini: { set: Boolean(own.gemini), masked: maskKey(own.gemini) },
+    groq: { set: Boolean(own.groq), masked: maskKey(own.groq) },
     gemini_web: { set: Boolean(own.geminiSession && (own.geminiSession.cookie || own.geminiSession.psid)) },
   };
 }
-function hasAnyProvider(userId) { const k = keysFor(userId); return Boolean(k.openrouter || k.anthropic || k.gemini || (k.geminiSession && (k.geminiSession.cookie || k.geminiSession.psid))); }
+function hasAnyProvider(userId) { const k = keysFor(userId); return Boolean(k.openrouter || k.anthropic || k.gemini || k.groq || (k.geminiSession && (k.geminiSession.cookie || k.geminiSession.psid))); }
 // Save a provider's key for this user. gemini_web takes { cookie } (full header) or { psid, psidts } in extra; the others take value.
 function setProvider(userId, provider, value, extra) {
   userId = userId || '';
@@ -458,7 +476,7 @@ function setProvider(userId, provider, value, extra) {
     if (cookie) p.geminiSession = { cookie };
     else if (psid) p.geminiSession = { psid, psidts: String((extra && extra.psidts) || '').trim() };
     else delete p.geminiSession;
-  } else if (['openrouter', 'anthropic', 'gemini'].includes(provider)) {
+  } else if (['openrouter', 'anthropic', 'gemini', 'groq'].includes(provider)) {
     const v = String(value || '').trim();
     if (v) p[provider] = v; else delete p[provider];
   } else throw new Error('Unknown provider.');
@@ -477,7 +495,7 @@ function setRole(email, patch) {
   email = String(email).toLowerCase();
   const r = store.roles[email] || (store.roles[email] = blankRole(email));
   for (const k of ['enabled', 'model', 'thinking', 'persona', 'rules', 'knowledge', 'refusal']) if (patch[k] !== undefined) r[k] = patch[k];
-  if (['openrouter', 'anthropic', 'gemini', 'gemini_web'].includes(patch.provider)) r.provider = patch.provider;
+  if (['openrouter', 'anthropic', 'gemini', 'groq', 'gemini_web'].includes(patch.provider)) r.provider = patch.provider;
   if (patch.mode === 'simple' || patch.mode === 'workflow') r.mode = patch.mode;
   if (Array.isArray(patch.fallbacks)) r.fallbacks = patch.fallbacks.map(String).filter(Boolean);
   if (patch.hours) r.hours = { from: Math.max(0, Math.min(24, patch.hours.from | 0)), to: Math.max(0, Math.min(24, patch.hours.to | 0)) };

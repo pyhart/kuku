@@ -116,7 +116,7 @@ fun Screen(
     val glass = MaterialTheme.colorScheme.background.copy(alpha = 0.84f)
     val listState = rememberLazyListState()
     val scrolled by remember { derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 4 } }
-    val lineAlpha by animateFloatAsState(if (scrolled) 1f else 0f, tween(180), label = "topLine")
+    val lineAlpha = if (scrolled) 1f else 0f   // static: the divider is just there, no fade
     Scaffold(
         modifier = Modifier.glassBackdrop(),
         containerColor = androidx.compose.ui.graphics.Color.Transparent,

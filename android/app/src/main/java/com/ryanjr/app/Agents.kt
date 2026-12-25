@@ -35,6 +35,9 @@ fun AgentsPage(back: () -> Unit) {
     val roles = (data?.arr("roles") ?: emptyList()).associateBy { it.optString("email").lowercase() }
     val hasKey = data?.optBoolean("hasKey") == true
     val canCard = data?.optBoolean("canCard") == true
+    var q by remember { mutableStateOf("") }
+    val sortMode = rememberSortMode()
+    val shown = sortAccts(choices.filter { matchesAcct(it, q) }, sortMode.value)
 
     val ed = editing
     if (ed != null) { RoleEditor(ed.first, ed.second, data, hasKey, canCard) { editing = null; scope.launch { load() } }; return }
@@ -49,12 +52,13 @@ fun AgentsPage(back: () -> Unit) {
         item { ProvidersCard(hasKey) { scope.launch { load() } } }
         item { SectionTitle("Accounts") }
         if (choices.isEmpty()) item { Text("Add an account first.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(12.dp)) }
-        items(choices.size) { k ->
-            val a = choices[k]; val em = a.optString("email").lowercase()
+        else item { AcctFilter(q, { q = it }, sortMode, shown.size, choices.size) }
+        items(shown.size) { k ->
+            val a = shown[k]; val em = a.optString("email").lowercase()
             val nm = a.optString("nickname").ifBlank { em }
             val r = roles[em]
             val on = r?.optBoolean("enabled") == true
-            Seg(k, choices.size, { editing = em to nm }) {
+            Seg(k, shown.size, { editing = em to nm }) {
                 Avatar(a.optString("image"), nm, 40.dp); Spacer(Modifier.width(12.dp))
                 TitleSub(nm, roleSummary(r))
                 if (on) Box(Modifier.size(10.dp)) { androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) { drawCircle(androidx.compose.ui.graphics.Color(0xFF32B37A)) } }
@@ -105,6 +109,7 @@ private class Prov(val key: String, val label: String, val tag: String, val hint
 private val PROVIDERS = listOf(
     Prov("openrouter", "OpenRouter", "Free", "One key, many models. The ones ending in :free cost nothing.", "Make a key at openrouter.ai, under Keys. Free models need no card."),
     Prov("gemini", "Google Gemini (free key)", "Free", "Free from Google AI Studio, tied to your Google account.", "Sign in to Google, open aistudio.google.com/apikey, make a key, paste it. Free tier, no card."),
+    Prov("groq", "Groq (free key)", "Free", "Fast open models (Llama, GPT-OSS). Free tier, no card.", "Make a key at console.groq.com, under API Keys. Free, no card."),
     Prov("anthropic", "Anthropic (Claude)", "Paid", "Claude models by API key. Pay as you go.", "Make a key at console.anthropic.com, under API Keys."),
     Prov("gemini_web", "Gemini via Google login", "Experimental", "Uses your Gemini web session instead of a key, so your own Gemini plan answers.", "On a computer, sign in at gemini.google.com. Open DevTools, then Application, Cookies, gemini.google.com. Copy the value of __Secure-1PSID (and __Secure-1PSIDTS if it is there). It may break or flag the account."),
 )
@@ -378,7 +383,7 @@ private fun RoleEditor(email: String, name: String, agentData: JSONObject?, hasK
         item { OutlinedTextField(refusal, { refusal = it }, Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true, label = { Text("What it says when it can't answer") }) }
         item { SectionTitle("Brain") }
         item {
-            val provOpts = listOf("openrouter" to "OpenRouter", "gemini" to "Gemini (free key)", "anthropic" to "Anthropic (Claude)", "gemini_web" to "Gemini via Google login")
+            val provOpts = listOf("openrouter" to "OpenRouter", "gemini" to "Gemini (free key)", "groq" to "Groq (free key)", "anthropic" to "Anthropic (Claude)", "gemini_web" to "Gemini via Google login")
             ExposedDropdownMenuBox(provMenu, { provMenu = it }) {
                 OutlinedTextField(provOpts.firstOrNull { it.first == provider }?.second ?: provider, {}, readOnly = true, modifier = Modifier.menuAnchor().fillMaxWidth(), singleLine = true, label = { Text("Provider") }, trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(provMenu) })
                 ExposedDropdownMenu(provMenu, { provMenu = false }) {
@@ -398,6 +403,7 @@ private fun RoleEditor(email: String, name: String, agentData: JSONObject?, hasK
                 }
                 Text(when (provider) {
                     "gemini" -> "Free Gemini models. flash and flash-8b are fast and cost nothing."
+                    "groq" -> "Free Groq models. llama-3.1-8b-instant is fastest; llama-3.3-70b-versatile is stronger."
                     "anthropic" -> "Any Claude model id, e.g. claude-3-5-haiku-latest."
                     else -> "Any OpenRouter model works. The ones ending in :free cost nothing."
                 }, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp, top = 2.dp))

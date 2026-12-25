@@ -93,7 +93,6 @@ fun SettingsScreen(open: (String) -> Unit, me: () -> Unit, back: (() -> Unit)? =
     LaunchedEffect(Unit) { Access.refresh() }
     val needs = mapOf("grabber" to "grabber", "follow" to "follow", "agents" to "ai", "newacct" to "create", "proxies" to "proxies")
     val ownerOnly = listOf("logs", "workers", "users", "gmail", "backup")
-    var idx = 0
     Screen("Settings", back) {
         item { IconRow(0, 1, Icons.Rounded.AccountCircle, "Profile", Api.user, onClick = me) }
         item { Spacer(Modifier.height(6.dp)) }
@@ -101,8 +100,7 @@ fun SettingsScreen(open: (String) -> Unit, me: () -> Unit, back: (() -> Unit)? =
             val rows = menu.filter { it.first in keys && (Access.admin || it.first !in ownerOnly) && (needs[it.first]?.let { f -> Access.can(f) } ?: true) }
             if (rows.isNotEmpty()) {
                 item("t_$title") { SectionTitle(title) }
-                cardGrid(rows.map { r -> CardItem(r.third, r.second) { open(r.first) } }, idx)
-                idx += rows.size
+                rows.forEachIndexed { i, r -> item("row_${r.first}") { IconRow(i, rows.size, r.third, r.second) { open(r.first) } } }
             }
         }
     }
