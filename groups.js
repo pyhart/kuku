@@ -156,11 +156,23 @@ async function mentions(email) {
     for (const m of arr) {
       const x = extraOf(m); const mn = x.mentioned_info;
       const ids = mn && Array.isArray(mn.user_ids) ? mn.user_ids.map(String) : [];
-      if (ids.includes(me) && String(m.from_user_id) !== me) out.push({ conv: id, id: Number(m.message_id || 0), at: Number(m.created_at || 0), text: String(m.title || ''), from: String(m.from_user_id || '') });
+      if (ids.includes(me) && String(m.from_user_id) !== me) out.push({ conv: id, id: Number(m.message_id || 0), at: Number(m.created_at || 0), text: String(m.title || ''), from: String(m.from_user_id || ''), name: String(m.nickname || m.user_name || (m.user && m.user.nickname) || ''), image: '' });
     }
   });
   out.sort((x, y) => y.at - x.at);
-  return { account: a.email, me, items: out.slice(0, 200) };
+  const top = out.slice(0, 200);
+  // The feed rows carry no sender name, so fill each sender's name and picture from the group's member list (cached).
+  const maps = {};
+  await Promise.all([...new Set(top.map((o) => o.conv))].slice(0, 40).map(async (id) => {
+    try { const mm = await members(id, a.email); const map = {}; for (const u of (mm.items || [])) map[u.id] = u; maps[id] = map; } catch { maps[id] = {}; }
+  }));
+  for (const o of top) { const u = (maps[o.conv] || {})[o.from]; if (u) { if (!o.name) o.name = u.name; if (u.image) o.image = u.image; } }
+  // A sender not in any member list (for example someone who left the group): look them up directly, capped.
+  const unknown = [...new Set(top.filter((o) => !o.name).map((o) => o.from))].filter(Boolean).slice(0, 20);
+  const info = {};
+  await Promise.all(unknown.map(async (uid) => { try { info[uid] = await peerInfo(a, uid); } catch {} }));
+  for (const o of top) { if (!o.name && info[o.from]) { o.name = info[o.from].name; if (!o.image && info[o.from].image) o.image = info[o.from].image; } }
+  return { account: a.email, me, items: top };
 }
 
 async function history(id, email) {

@@ -254,9 +254,11 @@ private fun scanMentions(email: String, names: Map<String, Pair<String, String>>
             for (j in 0 until a.length()) if (a.optString(j) == me) hit = true
             if (!hit || m.optString("from") == me) continue
             val s = mem[m.optString("from")]
+            val who = m.optString("name").ifBlank { s?.optString("name").orEmpty() }.ifBlank { "Someone" }
+            val pic = m.optString("senderImage").ifBlank { s?.optString("image").orEmpty() }
             out += obj("conv" to conv, "id" to m.optLong("id"), "at" to m.optLong("at"), "text" to m.optString("text"),
-                "group" to (names[conv]?.first ?: conv), "gimage" to (names[conv]?.second ?: ""),
-                "from" to (s?.optString("name").orEmpty().ifBlank { m.optString("from") }), "image" to (s?.optString("image") ?: ""))
+                "group" to (names[conv]?.first?.takeIf { it.isNotBlank() } ?: "a group"), "gimage" to (names[conv]?.second ?: ""),
+                "from" to who, "image" to pic)
         }
     }
     return out.sortedByDescending { it.optLong("at") }
@@ -465,18 +467,20 @@ private fun ChatsHome(
         m
     }
     var mentionRows by remember(email) { mutableStateOf(listOf<JSONObject>()) }
-    LaunchedEffect(tab, email, convs) {
+    LaunchedEffect(tab, email) {
         if (tab != "mentions") return@LaunchedEffect
         val local = withContext(Dispatchers.Default) { scanMentions(email, nameMap) }
-        mentionRows = local      // show saved ones at once
+        if (mentionRows.isEmpty()) mentionRows = local      // show saved ones at once, only when the list is empty, so it does not reshuffle
         // the server scans every joined group's live feed, so mentions show without opening each chat
         val server = try {
             Api.get("/api/groups/mentions$q1").arr("items").map { m ->
                 val conv = m.optString("conv")
                 val mem = Local.get("mem_$conv")?.arr("items")?.firstOrNull { it.optString("id") == m.optString("from") }
+                val who = m.optString("name").ifBlank { mem?.optString("name").orEmpty() }.ifBlank { "Someone" }
+                val pic = m.optString("image").ifBlank { mem?.optString("image").orEmpty() }
                 obj("conv" to conv, "id" to m.optLong("id"), "at" to m.optLong("at"), "text" to m.optString("text"),
-                    "group" to (nameMap[conv]?.first ?: conv), "gimage" to (nameMap[conv]?.second ?: ""),
-                    "from" to (mem?.optString("name").orEmpty().ifBlank { m.optString("from") }), "image" to (mem?.optString("image") ?: ""))
+                    "group" to (nameMap[conv]?.first?.takeIf { it.isNotBlank() } ?: "a group"), "gimage" to (nameMap[conv]?.second ?: ""),
+                    "from" to who, "image" to pic)
             }
         } catch (_: ApiError) { emptyList() }
         val merged = (server + local).distinctBy { it.optString("conv") + ":" + it.optLong("id") }.sortedByDescending { it.optLong("at") }
@@ -507,9 +511,16 @@ private fun ChatsHome(
             if (mentionRows.isEmpty() && commentMentions.isEmpty()) item { Text("No mentions yet", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)) }
             items(mentionRows.size, key = { "m_" + mentionRows[it].optString("conv") + "_" + mentionRows[it].optLong("id") }) { k ->
                 val m = mentionRows[k]
-                Seg(k, mentionRows.size, { openAt(m.optString("conv"), m.optString("group"), m.optString("gimage"), m.optLong("id")) }, Modifier.animateItem()) {
+                Seg(k, mentionRows.size, { openAt(m.optString("conv"), m.optString("group"), m.optString("gimage"), m.optLong("id")) }) {
                     Avatar(m.optString("image"), m.optString("from"), 40.dp); Spacer(Modifier.width(12.dp))
-                    TitleSub(m.optString("from") + " in " + m.optString("group"), m.optString("text"))
+                    Column(Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(m.optString("from"), style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, false))
+                            Text("  ·  " + m.optString("group"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Text(m.optString("text").ifBlank { "mentioned you" }, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                    Spacer(Modifier.width(8.dp))
                     Text(SimpleDateFormat("d MMM", Locale.getDefault()).format(Date(m.optLong("at") * 1000)), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
