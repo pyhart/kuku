@@ -17,7 +17,48 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let store = { key: '', roles: {}, providers: {} };   // providers: { [userId]: { openrouter, anthropic, gemini, geminiSession } }
 try { Object.assign(store, JSON.parse(fs.readFileSync(FILE, 'utf8'))); } catch {}
 if (!store.providers || typeof store.providers !== 'object') store.providers = {};
-const save = () => { try { fs.writeFileSync(FILE, JSON.stringify(store)); } catch {} };
+
+// The AI accounts also live in MongoDB, gzip-compressed, so the store is small and shared with the
+// server's own database rather than stuck in one PC's file. The local .agents.json stays as a fast
+// cache and an offline fallback; the database copy is the source of truth once it exists.
+const zlib = require('zlib');
+const keycheck = require('./keycheck');
+let dbReady = false, dbTimer = null, dbSaving = false;
+async function agentCol() { return (await keycheck.db()).collection('ai_agents'); }
+async function loadFromDb() {
+  const d = await (await agentCol()).findOne({ _id: 'store' });
+  if (!d || !d.gz) return null;
+  const buf = d.gz.buffer ? Buffer.from(d.gz.buffer) : Buffer.from(d.gz);
+  return JSON.parse(zlib.gunzipSync(buf).toString('utf8'));
+}
+async function saveToDb() {
+  const gz = zlib.gzipSync(Buffer.from(JSON.stringify(store)));
+  await (await agentCol()).updateOne({ _id: 'store' }, { $set: { gz, at: new Date() } }, { upsert: true });
+}
+function scheduleDbSave() {
+  if (!dbReady) return;                               // only after initDb has run, so we never clobber the db before reading it
+  clearTimeout(dbTimer);
+  dbTimer = setTimeout(() => { if (dbSaving) return; dbSaving = true; saveToDb().catch(() => {}).finally(() => { dbSaving = false; }); }, 500);
+}
+// On startup, prefer the database copy; if there is none yet, seed it from whatever the local file held.
+async function initDb() {
+  try {
+    const fromDb = await loadFromDb();
+    if (fromDb && fromDb.roles) {
+      store.key = fromDb.key || '';
+      store.roles = fromDb.roles || {};
+      store.providers = (fromDb.providers && typeof fromDb.providers === 'object') ? fromDb.providers : {};
+    } else {
+      await saveToDb();
+    }
+    dbReady = true;
+  } catch { dbReady = false; }                        // no database reachable: stay on the local file
+}
+
+const save = () => {
+  try { fs.writeFileSync(FILE, JSON.stringify(store)); } catch {}
+  scheduleDbSave();
+};
 
 // Only suggestions for the picker; you may type any model id the provider accepts. OpenRouter free ones end in :free.
 const PROVIDER_MODELS = {
@@ -522,7 +563,7 @@ async function loop() {
     await sleep(roles.length ? 20000 : 60000);
   }
 }
-function boot() { loop().catch(() => { running = false; }); }
+function boot() { initDb().finally(() => loop().catch(() => { running = false; })); }
 
 // --- config surface for the server
 const publicRole = (r) => ({ ...r, _state: undefined, _counters: undefined, followers: (r._state && r._state.followers.length) || 0 });
