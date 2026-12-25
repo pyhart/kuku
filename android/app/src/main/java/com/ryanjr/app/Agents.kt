@@ -226,6 +226,7 @@ private fun RoleEditor(email: String, name: String, agentData: JSONObject?, hasK
     var replyDM by remember { mutableStateOf(tg?.optBoolean("replyDM") == true) }
     var confession by remember { mutableStateOf(tg?.optBoolean("confession") == true) }
     var mention by remember { mutableStateOf(tg?.optBoolean("mention") == true) }
+    var summarize by remember { mutableStateOf(d.optBoolean("summarize", true)) }
     var header by remember { mutableStateOf(d.optJSONObject("confession")?.optString("header")?.ifBlank { "Confession" } ?: "Confession") }
     var asImage by remember { mutableStateOf(d.optJSONObject("confession")?.optBoolean("asImage") == true) }
     var modelMenu by remember { mutableStateOf(false) }
@@ -247,7 +248,7 @@ private fun RoleEditor(email: String, name: String, agentData: JSONObject?, hasK
         persona = src.optString("persona"); rules = src.optString("rules"); knowledge = src.optString("knowledge")
         refusal = src.optString("refusal").ifBlank { refusal }
         val h = src.optJSONObject("hours"); from = (h?.optInt("from") ?: 0).toString(); to = (h?.optInt("to") ?: 24).toString()
-        val t = src.optJSONObject("triggers"); followBack = t?.optBoolean("followBack") == true; replyDM = t?.optBoolean("replyDM") == true; confession = t?.optBoolean("confession") == true; mention = t?.optBoolean("mention") == true
+        val t = src.optJSONObject("triggers"); followBack = t?.optBoolean("followBack") == true; replyDM = t?.optBoolean("replyDM") == true; confession = t?.optBoolean("confession") == true; mention = t?.optBoolean("mention") == true; summarize = src.optBoolean("summarize", true)
         val c = src.optJSONObject("confession"); header = c?.optString("header")?.ifBlank { "Confession" } ?: header; asImage = c?.optBoolean("asImage") == true
         mode = src.optString("mode").ifBlank { "simple" }
         taskPrompt = src.optString("workflowPrompt"); workflow = src.optJSONObject("workflow")
@@ -274,6 +275,7 @@ private fun RoleEditor(email: String, name: String, agentData: JSONObject?, hasK
             "hours" to obj("from" to (from.toIntOrNull() ?: 0), "to" to (to.toIntOrNull() ?: 24)),
             "triggers" to obj("followBack" to followBack, "replyDM" to replyDM, "confession" to confession, "mention" to mention),
             "confession" to obj("header" to header, "asImage" to (asImage && canCard)),
+            "summarize" to summarize,
         )
         scope.launch {
             try { Api.post("/api/agent/role", body); toast(ctx, "Saved"); if (afterClose) close() }
@@ -423,6 +425,15 @@ private fun RoleEditor(email: String, name: String, agentData: JSONObject?, hasK
                 OutlinedTextField(to, { to = it.filter(Char::isDigit).take(2) }, Modifier.weight(1f), singleLine = true, label = { Text("To") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
             }
             Text("Leave 0 to 24 for always on.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp, top = 4.dp))
+        }
+        item { SectionTitle("Memory") }
+        item { SwitchRow(0, 1, "Auto-summarize long chats", summarize) { summarize = it } }
+        item { Text("It remembers each chat and who it is talking to. When a chat gets long, it quietly keeps a short summary so it does not forget. The summary is never shown in the chat.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp, top = 2.dp)) }
+        item {
+            OutlinedButton({ scope.launch {
+                try { Api.post("/api/agent/role", obj("email" to email, "clearMemory" to true)); toast(ctx, "Chat memory cleared") }
+                catch (e: ApiError) { toast(ctx, e.message ?: "Could not clear") }
+            } }, Modifier.fillMaxWidth().padding(top = 8.dp), enabled = !busy) { Text("Clear chat memory") }
         }
         item {
             Button({ doSave(true) }, Modifier.fillMaxWidth().padding(top = 16.dp), enabled = !busy) { Text("Save role") }

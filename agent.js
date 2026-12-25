@@ -53,7 +53,7 @@ function keysFor(userId) {
 
 function blankRole(email) {
   return {
-    email, enabled: false, provider: 'openrouter', model: '', fallbacks: [], thinking: false,
+    email, enabled: false, provider: 'openrouter', model: '', fallbacks: [], thinking: false, summarize: true,
     persona: '', rules: '', knowledge: '', refusal: "Sorry, I can only help with what I'm set up for.",
     hours: { from: 0, to: 24 },                       // 0..24 local; from==to or 0..24 means always
     mode: 'simple',                                   // 'simple' = the switches below, 'workflow' = the compiled task
@@ -476,7 +476,7 @@ async function runRole(role) {
               const prompt = history ? `${history}\n\nReply to the latest message from ${m.name || 'them'}:\n${text}` : text;
               const reply = await ask(role, prompt);
               keep(st, id, m.name || 'They', text);
-              if (reply) { await groups.send(id, reply, role.email); keep(st, id, 'You', reply); await compact(role, st, id); log(role.email, 'replied in ' + id); await sleep(1000); }
+              if (reply) { await groups.send(id, reply, role.email); keep(st, id, 'You', reply); if (role.summarize !== false) await compact(role, st, id); log(role.email, 'replied in ' + id); await sleep(1000); }
             } catch (e) { log(role.email, 'reply: ' + e.message); }
           }
         }
@@ -504,7 +504,7 @@ async function runRole(role) {
             const prompt = history ? `${history}\n\nSomeone mentioned you in the group. Reply to their latest message:\n${txt}` : txt;
             const reply = await ask(role, prompt);
             keep(st, m.conv, 'They', txt);
-            if (reply) { await groups.send(m.conv, reply, role.email, { id: m.id, text: txt.slice(0, 200), type: 2 }); keep(st, m.conv, 'You', reply); await compact(role, st, m.conv); log(role.email, 'replied to a mention in ' + m.conv); await sleep(1200); }
+            if (reply) { await groups.send(m.conv, reply, role.email, { id: m.id, text: txt.slice(0, 200), type: 2 }); keep(st, m.conv, 'You', reply); if (role.summarize !== false) await compact(role, st, m.conv); log(role.email, 'replied to a mention in ' + m.conv); await sleep(1200); }
           } catch (e) { log(role.email, 'mention reply: ' + e.message); }
         }
         for (const m of items) seen[m.conv] = Math.max(seen[m.conv] || 0, Number(m.id) || 0);
@@ -570,7 +570,8 @@ function getRole(email) { const r = store.roles[String(email).toLowerCase()]; re
 function setRole(email, patch) {
   email = String(email).toLowerCase();
   const r = store.roles[email] || (store.roles[email] = blankRole(email));
-  for (const k of ['enabled', 'model', 'thinking', 'persona', 'rules', 'knowledge', 'refusal']) if (patch[k] !== undefined) r[k] = patch[k];
+  for (const k of ['enabled', 'model', 'thinking', 'persona', 'rules', 'knowledge', 'refusal', 'summarize']) if (patch[k] !== undefined) r[k] = patch[k];
+  if (patch.clearMemory && r._state) r._state.mem = {};   // forget the remembered threads for this account
   if (['openrouter', 'anthropic', 'gemini', 'groq', 'gemini_web'].includes(patch.provider)) r.provider = patch.provider;
   if (patch.mode === 'simple' || patch.mode === 'workflow') r.mode = patch.mode;
   if (Array.isArray(patch.fallbacks)) r.fallbacks = patch.fallbacks.map(String).filter(Boolean);
