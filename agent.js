@@ -57,7 +57,7 @@ function blankRole(email) {
     persona: '', rules: '', knowledge: '', refusal: "Sorry, I can only help with what I'm set up for.",
     hours: { from: 0, to: 24 },                       // 0..24 local; from==to or 0..24 means always
     mode: 'simple',                                   // 'simple' = the switches below, 'workflow' = the compiled task
-    triggers: { followBack: false, replyDM: false, confession: false },
+    triggers: { followBack: false, replyDM: false, confession: false, mention: false },
     confession: { header: 'Confession', count: 0, topicId: '', asImage: false },
     workflow: null, workflowPrompt: '',               // the brain-built task
     _state: { followers: [], convs: {} }, _counters: {},
@@ -334,6 +334,23 @@ async function compile(email, prompt) {
 const logs = [];
 const log = (email, text) => { logs.unshift({ at: Date.now(), email, text: String(text).slice(0, 160) }); if (logs.length > 200) logs.length = 200; };
 
+// Short per-conversation memory, kept in the role's saved state, so a reply remembers the thread.
+// Each conversation (a DM or a group) keeps its last few turns, each tagged with who said it, so in a
+// group with several people the brain can tell who it is talking to and stay consistent.
+function recall(st, conv) {
+  const arr = (st.mem && st.mem[conv]) || [];
+  if (!arr.length) return '';
+  return 'The conversation so far (oldest first). Remember it and stay consistent. In a group, several people may talk to you, so use each name to keep track of who said what:\n' +
+    arr.map((e) => `${e.who}: ${e.text}`).join('\n');
+}
+function keep(st, conv, who, text) {
+  const mem = st.mem || (st.mem = {});
+  const arr = mem[conv] || (mem[conv] = []);
+  arr.push({ who: String(who || 'They').slice(0, 40), text: String(text || '').slice(0, 500) });
+  if (arr.length > 12) arr.splice(0, arr.length - 12);                 // keep only the recent turns
+  const ids = Object.keys(mem); if (ids.length > 300) delete mem[ids[0]];   // and only so many threads
+}
+
 // Collect what happened since last pass: new followers and new incoming messages.
 async function gatherEvents(a, role) {
   const st = role._state || (role._state = { followers: [], convs: {} });
@@ -427,13 +444,44 @@ async function runRole(role) {
             } catch (e) { log(role.email, 'confession post: ' + e.message); }
           } else if (tg.replyDM) {
             try {
-              const reply = await ask(role, text);
-              if (reply) { await groups.send(id, reply, role.email); log(role.email, 'replied in ' + id); await sleep(1000); }
+              const history = recall(st, id);
+              const prompt = history ? `${history}\n\nReply to the latest message from ${m.name || 'them'}:\n${text}` : text;
+              const reply = await ask(role, prompt);
+              keep(st, id, m.name || 'They', text);
+              if (reply) { await groups.send(id, reply, role.email); keep(st, id, 'You', reply); log(role.email, 'replied in ' + id); await sleep(1000); }
             } catch (e) { log(role.email, 'reply: ' + e.message); }
           }
         }
       }
     } catch (e) { log(role.email, 'chats: ' + e.message); }
+  }
+
+  // reply in a group whenever this account is mentioned there (its name is tagged)
+  if (tg.mention) {
+    try {
+      const mn = await groups.mentions(role.email).catch(() => null);
+      const items = (mn && mn.items) || [];
+      const seen = st.mentions || (st.mentions = {});
+      if (!st.mentionInit) {
+        // first run: learn the backlog so we do not reply to a day of old mentions
+        for (const m of items) seen[m.conv] = Math.max(seen[m.conv] || 0, Number(m.id) || 0);
+        st.mentionInit = true;
+      } else {
+        const fresh = items.filter((m) => Number(m.id) > (seen[m.conv] || 0) && String(m.text || '').trim()).sort((x, y) => x.id - y.id);
+        for (const m of fresh.slice(0, 5)) {
+          seen[m.conv] = Math.max(seen[m.conv] || 0, Number(m.id) || 0);
+          try {
+            const txt = String(m.text).trim();
+            const history = recall(st, m.conv);
+            const prompt = history ? `${history}\n\nSomeone mentioned you in the group. Reply to their latest message:\n${txt}` : txt;
+            const reply = await ask(role, prompt);
+            keep(st, m.conv, 'They', txt);
+            if (reply) { await groups.send(m.conv, reply, role.email, { id: m.id, text: txt.slice(0, 200), type: 2 }); keep(st, m.conv, 'You', reply); log(role.email, 'replied to a mention in ' + m.conv); await sleep(1200); }
+          } catch (e) { log(role.email, 'mention reply: ' + e.message); }
+        }
+        for (const m of items) seen[m.conv] = Math.max(seen[m.conv] || 0, Number(m.id) || 0);
+      }
+    } catch (e) { log(role.email, 'mentions: ' + e.message); }
   }
   save();
 }
@@ -499,7 +547,7 @@ function setRole(email, patch) {
   if (patch.mode === 'simple' || patch.mode === 'workflow') r.mode = patch.mode;
   if (Array.isArray(patch.fallbacks)) r.fallbacks = patch.fallbacks.map(String).filter(Boolean);
   if (patch.hours) r.hours = { from: Math.max(0, Math.min(24, patch.hours.from | 0)), to: Math.max(0, Math.min(24, patch.hours.to | 0)) };
-  if (patch.triggers) r.triggers = { followBack: !!patch.triggers.followBack, replyDM: !!patch.triggers.replyDM, confession: !!patch.triggers.confession };
+  if (patch.triggers) r.triggers = { followBack: !!patch.triggers.followBack, replyDM: !!patch.triggers.replyDM, confession: !!patch.triggers.confession, mention: !!patch.triggers.mention };
   if (patch.confession) r.confession = { ...(r.confession || {}), header: String(patch.confession.header || 'Confession').slice(0, 40), topicId: String(patch.confession.topicId || ''), asImage: !!patch.confession.asImage, count: r.confession ? r.confession.count : 0 };
   save(); return getRole(email);
 }

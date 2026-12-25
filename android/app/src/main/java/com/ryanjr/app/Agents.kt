@@ -99,6 +99,7 @@ private fun roleSummary(r: JSONObject?): String {
     val on = listOfNotNull(
         if (t?.optBoolean("confession") == true) "confessions" else null,
         if (t?.optBoolean("replyDM") == true) "replies" else null,
+        if (t?.optBoolean("mention") == true) "mentions" else null,
         if (t?.optBoolean("followBack") == true) "follows back" else null,
     )
     return if (on.isEmpty()) "On" else on.joinToString(", ")
@@ -224,6 +225,7 @@ private fun RoleEditor(email: String, name: String, agentData: JSONObject?, hasK
     var followBack by remember { mutableStateOf(tg?.optBoolean("followBack") == true) }
     var replyDM by remember { mutableStateOf(tg?.optBoolean("replyDM") == true) }
     var confession by remember { mutableStateOf(tg?.optBoolean("confession") == true) }
+    var mention by remember { mutableStateOf(tg?.optBoolean("mention") == true) }
     var header by remember { mutableStateOf(d.optJSONObject("confession")?.optString("header")?.ifBlank { "Confession" } ?: "Confession") }
     var asImage by remember { mutableStateOf(d.optJSONObject("confession")?.optBoolean("asImage") == true) }
     var modelMenu by remember { mutableStateOf(false) }
@@ -245,7 +247,7 @@ private fun RoleEditor(email: String, name: String, agentData: JSONObject?, hasK
         persona = src.optString("persona"); rules = src.optString("rules"); knowledge = src.optString("knowledge")
         refusal = src.optString("refusal").ifBlank { refusal }
         val h = src.optJSONObject("hours"); from = (h?.optInt("from") ?: 0).toString(); to = (h?.optInt("to") ?: 24).toString()
-        val t = src.optJSONObject("triggers"); followBack = t?.optBoolean("followBack") == true; replyDM = t?.optBoolean("replyDM") == true; confession = t?.optBoolean("confession") == true
+        val t = src.optJSONObject("triggers"); followBack = t?.optBoolean("followBack") == true; replyDM = t?.optBoolean("replyDM") == true; confession = t?.optBoolean("confession") == true; mention = t?.optBoolean("mention") == true
         val c = src.optJSONObject("confession"); header = c?.optString("header")?.ifBlank { "Confession" } ?: header; asImage = c?.optBoolean("asImage") == true
         mode = src.optString("mode").ifBlank { "simple" }
         taskPrompt = src.optString("workflowPrompt"); workflow = src.optJSONObject("workflow")
@@ -270,7 +272,7 @@ private fun RoleEditor(email: String, name: String, agentData: JSONObject?, hasK
             "persona" to persona, "rules" to rules, "knowledge" to knowledge, "refusal" to refusal,
             "fallbacks" to JSONArray(fallbacks.split("\n").map { it.trim() }.filter { it.isNotEmpty() }),
             "hours" to obj("from" to (from.toIntOrNull() ?: 0), "to" to (to.toIntOrNull() ?: 24)),
-            "triggers" to obj("followBack" to followBack, "replyDM" to replyDM, "confession" to confession),
+            "triggers" to obj("followBack" to followBack, "replyDM" to replyDM, "confession" to confession, "mention" to mention),
             "confession" to obj("header" to header, "asImage" to (asImage && canCard)),
         )
         scope.launch {
@@ -318,7 +320,7 @@ private fun RoleEditor(email: String, name: String, agentData: JSONObject?, hasK
     }) {
         item {
             Seg(0, 1) {
-                TitleSub("Turn on", if (!hasKey && (replyDM)) "Needs the AI key" else "Runs on the server")
+                TitleSub("Turn on", if (!hasKey && (replyDM || mention)) "Needs the AI key" else "Runs on the server")
                 Switch(enabled, { enabled = it; doSave(false) })
             }
         }
@@ -336,9 +338,10 @@ private fun RoleEditor(email: String, name: String, agentData: JSONObject?, hasK
                 }
             }
             item { SectionTitle("What it does") }
-            item { SwitchRow(0, 3, "Follow back new followers", followBack) { followBack = it } }
-            item { SwitchRow(1, 3, "Reply to private messages", replyDM) { replyDM = it; if (it) confession = false } }
-            item { SwitchRow(2, 3, "Confession: post what people send", confession) { confession = it; if (it) replyDM = false } }
+            item { SwitchRow(0, 4, "Follow back new followers", followBack) { followBack = it } }
+            item { SwitchRow(1, 4, "Reply to private messages", replyDM) { replyDM = it; if (it) confession = false } }
+            item { SwitchRow(2, 4, "Reply when mentioned in a group", mention) { mention = it; if (it) confession = false } }
+            item { SwitchRow(3, 4, "Confession: post what people send", confession) { confession = it; if (it) { replyDM = false; mention = false } } }
             if (confession) item {
                 OutlinedTextField(header, { header = it }, Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true, label = { Text("Post title") })
             }
