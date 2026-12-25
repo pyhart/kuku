@@ -490,25 +490,23 @@ async function runRole(role) {
       const mn = await groups.mentions(role.email).catch(() => null);
       const items = (mn && mn.items) || [];
       const seen = st.mentions || (st.mentions = {});
-      if (!st.mentionInit) {
-        // first run: learn the backlog so we do not reply to a day of old mentions
-        for (const m of items) seen[m.conv] = Math.max(seen[m.conv] || 0, Number(m.id) || 0);
-        st.mentionInit = true;
-      } else {
-        const fresh = items.filter((m) => Number(m.id) > (seen[m.conv] || 0) && String(m.text || '').trim()).sort((x, y) => x.id - y.id);
-        for (const m of fresh.slice(0, 5)) {
-          seen[m.conv] = Math.max(seen[m.conv] || 0, Number(m.id) || 0);
-          try {
-            const txt = String(m.text).trim();
-            const history = recall(st, m.conv);
-            const prompt = history ? `${history}\n\nSomeone mentioned you in the group. Reply to their latest message:\n${txt}` : txt;
-            const reply = await ask(role, prompt);
-            keep(st, m.conv, 'They', txt);
-            if (reply) { await groups.send(m.conv, reply, role.email, { id: m.id, text: txt.slice(0, 200), type: 2 }); keep(st, m.conv, 'You', reply); if (role.summarize !== false) await compact(role, st, m.conv); log(role.email, 'replied to a mention in ' + m.conv); await sleep(1200); }
-          } catch (e) { log(role.email, 'mention reply: ' + e.message); }
-        }
-        for (const m of items) seen[m.conv] = Math.max(seen[m.conv] || 0, Number(m.id) || 0);
+      // Reply to every unseen mention, backlog included. If the server was down and missed
+      // some, they are still unseen, so they get answered too. Capped per run so a big backlog
+      // drains over a few cycles instead of firing a burst that could get the account banned.
+      const fresh = items.filter((m) => Number(m.id) > (seen[m.conv] || 0) && String(m.text || '').trim()).sort((x, y) => x.id - y.id);
+      for (const m of fresh.slice(0, 5)) {
+        seen[m.conv] = Math.max(seen[m.conv] || 0, Number(m.id) || 0);
+        try {
+          const txt = String(m.text).trim();
+          const history = recall(st, m.conv);
+          const guide = 'Someone mentioned you in a group. Reply naturally to their latest message. A very short reply is fine, even just "thanks" or "thank you", or say a little more if it fits. Match the mood of the group.';
+          const prompt = history ? `${history}\n\n${guide}\n${txt}` : `${guide}\n${txt}`;
+          const reply = await ask(role, prompt);
+          keep(st, m.conv, 'They', txt);
+          if (reply) { await groups.send(m.conv, reply, role.email, { id: m.id, text: txt.slice(0, 200), type: 2 }); keep(st, m.conv, 'You', reply); if (role.summarize !== false) await compact(role, st, m.conv); log(role.email, 'replied to a mention in ' + m.conv); await sleep(1200); }
+        } catch (e) { log(role.email, 'mention reply: ' + e.message); }
       }
+      for (const m of items) seen[m.conv] = Math.max(seen[m.conv] || 0, Number(m.id) || 0);
     } catch (e) { log(role.email, 'mentions: ' + e.message); }
   }
   save();
