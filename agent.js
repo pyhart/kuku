@@ -335,20 +335,48 @@ const logs = [];
 const log = (email, text) => { logs.unshift({ at: Date.now(), email, text: String(text).slice(0, 160) }); if (logs.length > 200) logs.length = 200; };
 
 // Short per-conversation memory, kept in the role's saved state, so a reply remembers the thread.
-// Each conversation (a DM or a group) keeps its last few turns, each tagged with who said it, so in a
-// group with several people the brain can tell who it is talking to and stay consistent.
+// Each conversation (a DM or a group) holds a running summary plus its most recent turns, each turn
+// tagged with who said it, so in a group with several people the brain can tell who it is talking to.
+// Shape: mem[conv] = { summary: '', turns: [{ who, text }] }  (old array shape is migrated on read).
+function convMem(st, conv) {
+  const mem = st.mem || (st.mem = {});
+  let e = mem[conv];
+  if (Array.isArray(e)) e = mem[conv] = { summary: '', turns: e };                 // migrate older shape
+  if (!e || typeof e !== 'object') e = mem[conv] = { summary: '', turns: [] };
+  if (!Array.isArray(e.turns)) e.turns = [];
+  if (typeof e.summary !== 'string') e.summary = '';
+  return e;
+}
 function recall(st, conv) {
-  const arr = (st.mem && st.mem[conv]) || [];
-  if (!arr.length) return '';
-  return 'The conversation so far (oldest first). Remember it and stay consistent. In a group, several people may talk to you, so use each name to keep track of who said what:\n' +
-    arr.map((e) => `${e.who}: ${e.text}`).join('\n');
+  const e = convMem(st, conv);
+  const parts = [];
+  if (e.summary) parts.push('Summary of the earlier conversation: ' + e.summary);
+  if (e.turns.length) parts.push('Recent messages (oldest first):\n' + e.turns.map((t) => `${t.who}: ${t.text}`).join('\n'));
+  if (!parts.length) return '';
+  return 'What you remember of this conversation. Stay consistent. In a group, several people may talk to you, so use each name to keep track of who said what.\n' + parts.join('\n\n');
 }
 function keep(st, conv, who, text) {
-  const mem = st.mem || (st.mem = {});
-  const arr = mem[conv] || (mem[conv] = []);
-  arr.push({ who: String(who || 'They').slice(0, 40), text: String(text || '').slice(0, 500) });
-  if (arr.length > 12) arr.splice(0, arr.length - 12);                 // keep only the recent turns
-  const ids = Object.keys(mem); if (ids.length > 300) delete mem[ids[0]];   // and only so many threads
+  const e = convMem(st, conv);
+  e.turns.push({ who: String(who || 'They').slice(0, 40), text: String(text || '').slice(0, 500) });
+  if (e.turns.length > 40) e.turns = e.turns.slice(-40);                            // safety cap
+  const ids = Object.keys(st.mem); if (ids.length > 300) delete st.mem[ids[0]];     // and only so many threads
+}
+// Compact: once a thread gets long, fold the older turns into the running summary and keep only the
+// recent ones verbatim, so memory stays small but the gist is never lost. One cheap AI call, and only
+// when the thread has grown past the threshold.
+async function compact(role, st, conv) {
+  const e = convMem(st, conv);
+  if (e.turns.length <= 16) return;                 // not long enough yet
+  const take = e.turns.length - 6;                  // keep the last 6 turns as-is
+  const old = e.turns.slice(0, take);
+  const base = e.summary ? `Earlier summary:\n${e.summary}\n\n` : '';
+  const transcript = old.map((t) => `${t.who}: ${t.text}`).join('\n');
+  try {
+    const sys = 'You keep a short running memory of a chat. Update the summary in 3 to 5 short sentences: who the people are, what they want, any decisions, and the tone. Keep only what helps future replies. Output only the summary, nothing else.';
+    const s = await ask(role, `${base}New messages to fold in:\n${transcript}`, sys);
+    if (s) { e.summary = String(s).slice(0, 1200); e.turns = e.turns.slice(take); }
+    else if (e.turns.length > 24) e.turns = e.turns.slice(-16);
+  } catch { if (e.turns.length > 24) e.turns = e.turns.slice(-16); }   // on failure, just trim
 }
 
 // Collect what happened since last pass: new followers and new incoming messages.
@@ -448,7 +476,7 @@ async function runRole(role) {
               const prompt = history ? `${history}\n\nReply to the latest message from ${m.name || 'them'}:\n${text}` : text;
               const reply = await ask(role, prompt);
               keep(st, id, m.name || 'They', text);
-              if (reply) { await groups.send(id, reply, role.email); keep(st, id, 'You', reply); log(role.email, 'replied in ' + id); await sleep(1000); }
+              if (reply) { await groups.send(id, reply, role.email); keep(st, id, 'You', reply); await compact(role, st, id); log(role.email, 'replied in ' + id); await sleep(1000); }
             } catch (e) { log(role.email, 'reply: ' + e.message); }
           }
         }
@@ -476,7 +504,7 @@ async function runRole(role) {
             const prompt = history ? `${history}\n\nSomeone mentioned you in the group. Reply to their latest message:\n${txt}` : txt;
             const reply = await ask(role, prompt);
             keep(st, m.conv, 'They', txt);
-            if (reply) { await groups.send(m.conv, reply, role.email, { id: m.id, text: txt.slice(0, 200), type: 2 }); keep(st, m.conv, 'You', reply); log(role.email, 'replied to a mention in ' + m.conv); await sleep(1200); }
+            if (reply) { await groups.send(m.conv, reply, role.email, { id: m.id, text: txt.slice(0, 200), type: 2 }); keep(st, m.conv, 'You', reply); await compact(role, st, m.conv); log(role.email, 'replied to a mention in ' + m.conv); await sleep(1200); }
           } catch (e) { log(role.email, 'mention reply: ' + e.message); }
         }
         for (const m of items) seen[m.conv] = Math.max(seen[m.conv] || 0, Number(m.id) || 0);
