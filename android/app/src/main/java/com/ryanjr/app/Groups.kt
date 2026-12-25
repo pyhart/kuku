@@ -190,6 +190,7 @@ fun GroupsPage(openProfile: (String, String) -> Unit, back: (() -> Unit)? = null
     var choices by remember { mutableStateOf(Local.get("choices")?.arr("choices") ?: emptyList()) }
     var accountSheet by remember { mutableStateOf(false) }
     var plus by remember { mutableStateOf(false) }
+    var fabOpen by remember { mutableStateOf(false) }
     var accQ by remember { mutableStateOf("") }
     val setSync = { on: Boolean -> sync = on; Api.prefs.edit().putBoolean("grpSync", on).apply() }
     val setEmail = { e: String -> email = e; Api.prefs.edit().putString("grpAcct", e).apply() }
@@ -205,7 +206,14 @@ fun GroupsPage(openProfile: (String, String) -> Unit, back: (() -> Unit)? = null
             Box(Modifier.fillMaxSize().padding(bottom = LocalBottomInset.current)) { ChatPage(c.first, c.second, c.third, email, choices, { accountSheet = true }, sync, focus, openProfile) { chat = null } }
         } else {
             ChatsHome(email, choices, { accountSheet = true }, sync, setSync, plus, { plus = false }, openProfile, back, tab, { tab = it }, { id, name, img, f -> focus = f; chat = Triple(id, name, img) }) { id, name, img -> focus = 0L; chat = Triple(id, name, img) }
-            FloatingActionButton({ plus = true }, Modifier.align(Alignment.BottomEnd).padding(16.dp).padding(bottom = maxOf(LocalBottomInset.current, WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()))) { Icon(Icons.Rounded.Add, "Find and join") }
+            val fabInset = maxOf(LocalBottomInset.current, WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())
+            Column(Modifier.align(Alignment.BottomEnd).padding(16.dp).padding(bottom = fabInset), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (fabOpen) {
+                    SmallFloatingActionButton({ fabOpen = false; tab = "mentions" }) { Icon(Icons.Rounded.AlternateEmail, "Mentions") }
+                    SmallFloatingActionButton({ fabOpen = false; plus = true }) { Icon(Icons.Rounded.Groups, "Find and join groups") }
+                }
+                FloatingActionButton({ fabOpen = !fabOpen }) { Icon(if (fabOpen) Icons.Rounded.Close else Icons.Rounded.Add, if (fabOpen) "Close" else "More") }
+            }
         }
     }
     if (accountSheet) ModalBottomSheet(onDismissRequest = { accountSheet = false; accQ = "" }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
