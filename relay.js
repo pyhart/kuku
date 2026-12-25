@@ -1,6 +1,8 @@
 // Keeps this computer reachable from your website (mobi-suite.pages.dev) with no open port and no tunnel.
 // It connects OUT to your relay and answers the requests it passes on by calling this same app on localhost.
 // Only runs on the computer you chose to keep online: "relay": true in .license.json, or MOBI_RELAY=1.
+// The main computer (MOBI_MAIN=1) always claims the website. Any other computer that starts the server
+// checks first and, if the main is already serving, leaves the website to it instead of taking over.
 const http = require('http');
 const license = require('./keycheck');
 
@@ -26,11 +28,29 @@ async function keyFromDb(key) {
   } catch {}
   return key;
 }
+// Ask the website whether a computer is already connected to it. 503 means none; a reply we can read
+// (even a 401 that needs a login) means one is already serving. If the site cannot be reached, treat it
+// as free so a lone computer still comes online.
+async function relayHasPc() {
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 8000);
+    const r = await fetch(SITE_HTTP + '/api/status', { signal: ctrl.signal }).catch(() => null);
+    clearTimeout(timer);
+    if (!r) return false;
+    return r.status !== 503;
+  } catch { return false; }
+}
 async function start({ port }) {
   const s = license.relaySettings();
   if (started || !s.on || process.env.MOBI_NO_RELAY === '1' || typeof WebSocket === 'undefined') return;
   const key = await keyFromDb(s.key);
   if (!key) { console.log('  relay: no relay key yet. Connect this computer with your ID and password, or run cloud-setup once on the first computer.'); return; }
+  // Unless this is the main computer, stand aside if another computer is already serving the website.
+  if (process.env.MOBI_MAIN !== '1' && (await relayHasPc())) {
+    console.log('  relay: KUKU is already running on the main computer, so this one is not taking over the website');
+    return;
+  }
   if (started) return;
   started = true;
   let wait = 2000;
