@@ -4,7 +4,15 @@
 const http = require('http');
 const license = require('./keycheck');
 
-const SITE = 'wss://mobi-suite.pages.dev/relay-pc';
+// The relay address. Override with MOBI_RELAY_SITE, or "relaySite" in .license.json; else the default.
+const DEFAULT_SITE = 'wss://mobi-suite.pages.dev/relay-pc';
+const SITE = (() => {
+  const env = String(process.env.MOBI_RELAY_SITE || '').trim();
+  if (env) return env;
+  try { const c = JSON.parse(require('fs').readFileSync(require('path').join(__dirname, '.license.json'), 'utf8')); if (c.relaySite) return String(c.relaySite).trim(); } catch {}
+  return DEFAULT_SITE;
+})();
+const SITE_HTTP = SITE.replace(/^ws(s?):/i, 'http$1:').replace(/\/[^/]*$/, '');
 const SKIP = new Set(['connection', 'keep-alive', 'transfer-encoding', 'content-length', 'upgrade', 'host', 'accept-encoding']);
 
 let started = false;
@@ -32,7 +40,7 @@ async function start({ port }) {
   function connect() {
     try { ws = new WebSocket(`${SITE}?k=${encodeURIComponent(key)}`); } catch { return setTimeout(connect, wait); }
     let ping = null;
-    ws.onopen = () => { wait = 2000; console.log('  relay: online at https://mobi-suite.pages.dev'); ping = setInterval(() => { try { ws.send('p'); } catch {} }, 25000); };
+    ws.onopen = () => { wait = 2000; console.log('  relay: online at ' + SITE_HTTP); ping = setInterval(() => { try { ws.send('p'); } catch {} }, 25000); };
     ws.onmessage = (e) => handle(String(e.data));
     const lost = () => {
       clearInterval(ping);
