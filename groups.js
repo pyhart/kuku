@@ -219,13 +219,25 @@ async function conversations(email) {
   return { account: a.email, items: out };
 }
 
+// Mobi rejects messages sent in quick succession with a "sending too fast" style notice.
+// Spot that and wait it out instead of dropping the message.
+function tooFast(r) {
+  const m = String((r && r.message) || '').toLowerCase();
+  return /too fast|too frequent|frequent|slow down|try again|a moment|wait a|稍后|请稍|频繁|太快|过快/.test(m);
+}
+
 async function send(id, text, email, reply) {
   const a = pick(email ? [email] : 'all'); if (!a) throw new Error('That account is not logged in.');
   const t = String(text || '').trim(); if (!t) throw new Error('Write a message first.');
   let body = `conversation_id=${enc(id)}&type=2&title=${enc(t)}`;
   if (reply && reply.id) body += `&replied_id=${enc(reply.id)}&replied_text=${enc(String(reply.text || '').slice(0, 200))}&replied_type=${enc(reply.type || 2)}`;
-  const r = await call(a, '/api/feeds/sendMessage', {}, body);
-  if (r.status !== 'success') throw new Error(r.message || 'Mobi did not send it.');
+  let r;
+  for (let attempt = 0; ; attempt++) {
+    r = await call(a, '/api/feeds/sendMessage', {}, body);
+    if (r.status === 'success') break;
+    if (attempt < 4 && tooFast(r)) { await sleep(2000 + attempt * 2000); continue; }  // back off and resend
+    throw new Error(r.message || 'Mobi did not send it.');
+  }
   cache.delete('chat:' + a.email + ':' + id);
   return { ok: true };
 }
