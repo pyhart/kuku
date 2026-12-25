@@ -8,6 +8,8 @@
   "scripts": {
     "start": "node server.js",
     "cli": "node cli.js",
+    "relay": "node cli.js relay",
+    "status": "node cli.js status",
     "cloud-setup": "node cloud-setup.js",
     "cloud-deploy": "node cloud-deploy.js",
     "online": "node online.js",

@@ -18,6 +18,81 @@ function saveSession(session) {
   fs.writeFileSync(SESSION_FILE, JSON.stringify(session, null, 2));
 }
 
+const LICENSE_FILE = path.join(__dirname, '.license.json');
+const DEFAULT_RELAY = 'wss://mobi-suite.pages.dev/relay-pc';
+
+function loadLicense() {
+  try { return JSON.parse(fs.readFileSync(LICENSE_FILE, 'utf8')); } catch { return {}; }
+}
+function saveLicense(lic) {
+  fs.writeFileSync(LICENSE_FILE, JSON.stringify(lic, null, 2));
+}
+function relayUrl() {
+  const env = String(process.env.MOBI_RELAY_SITE || '').trim();
+  if (env) return env;
+  const lic = loadLicense();
+  return (lic.relaySite && String(lic.relaySite).trim()) || DEFAULT_RELAY;
+}
+function relayHttp(u) {
+  return String(u).replace(/^ws(s?):/i, 'http$1:').replace(/\/[^/]*$/, '');
+}
+function sleep(ms) { try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); } catch {} }
+
+// Stop whatever is already listening on the port, so starting again just restarts it.
+function freePort(p) {
+  const cp = require('child_process');
+  try {
+    if (process.platform === 'win32') {
+      const out = cp.execSync('netstat -ano -p tcp', { encoding: 'utf8' });
+      const pids = new Set();
+      for (const line of out.split(/\r?\n/)) {
+        if (line.includes(`:${p} `) && /LISTENING/.test(line)) {
+          const m = line.match(/(\d+)\s*$/);
+          if (m) pids.add(m[1]);
+        }
+      }
+      for (const pid of pids) { if (pid !== String(process.pid)) { try { cp.execSync(`taskkill /PID ${pid} /F /T`, { stdio: 'ignore' }); } catch {} } }
+      if (pids.size) sleep(1200);
+    } else {
+      const out = cp.execSync(`lsof -ti tcp:${p} -sTCP:LISTEN || true`, { encoding: 'utf8' });
+      const pids = out.split(/\s+/).filter(Boolean);
+      for (const pid of pids) { if (pid !== String(process.pid)) { try { process.kill(Number(pid), 'SIGKILL'); } catch {} } }
+      if (pids.length) sleep(1200);
+    }
+  } catch {}
+}
+
+// node cli.js relay            -> show the relay address
+// node cli.js relay <ws-url>   -> set it   | node cli.js relay reset -> back to default
+function cmdRelay(arg) {
+  if (!arg) { process.stdout.write('  relay url: ' + relayUrl() + '\n'); return; }
+  if (arg === 'reset' || arg === 'default') {
+    const lic = loadLicense(); delete lic.relaySite; saveLicense(lic);
+    process.stdout.write('  relay url reset to default: ' + DEFAULT_RELAY + '\n'); return;
+  }
+  if (!/^wss?:\/\//i.test(arg)) { process.stdout.write('  relay url must start with ws:// or wss://\n'); process.exit(1); }
+  const lic = loadLicense(); lic.relaySite = arg; saveLicense(lic);
+  process.stdout.write('  relay url set to: ' + arg + '\n');
+  process.stdout.write('  restart the server for it to take effect (npm run online).\n');
+}
+
+// node cli.js status -> quick health check of the local server and the relay
+async function cmdStatus(port) {
+  const site = relayHttp(relayUrl());
+  const probe = (url) => new Promise((resolve) => {
+    const mod = url.startsWith('https') ? require('https') : require('http');
+    const req = mod.get(url, { timeout: 8000 }, (r) => { r.resume(); resolve(r.statusCode); });
+    req.on('timeout', () => { req.destroy(); resolve(0); });
+    req.on('error', () => resolve(0));
+  });
+  const local = await probe(`http://127.0.0.1:${port}/api/status`);
+  const remote = await probe(`${site}/api/status`);
+  const okl = local === 401 || local === 200;
+  const okr = remote === 401 || remote === 200;
+  process.stdout.write(`  server: ${okl ? 'up' : 'down'} (local ${local || 'no response'})\n`);
+  process.stdout.write(`  relay:  ${okr ? 'connected' : 'not connected'} at ${site} (${remote || 'no response'})\n`);
+}
+
 function ask(rl, label) {
   return new Promise((resolve) => rl.question(label, (ans) => resolve(ans.trim())));
 }
@@ -152,6 +227,7 @@ async function ensureAuth(rl) {
 
 // start / online / remove, same as the npm scripts, so the CLI can do everything
 function runApp(name) {
+  freePort(process.env.PORT || 8799);
   if (name === 'online') process.env.MOBI_RELAY = '1';
   require(name === 'online' ? './online' : './server');
 }
@@ -163,6 +239,8 @@ function runRemove(extra) {
 async function main() {
   const rawArgs = process.argv.slice(2);
   const cmd = rawArgs[0];
+  if (cmd === 'relay') return cmdRelay(rawArgs[1]);
+  if (cmd === 'status') return cmdStatus(process.env.PORT || 8799);
   if (cmd === 'start' || cmd === 'online') return runApp(cmd);
   if (cmd === 'remove') return runRemove(rawArgs.slice(1));
   const flags = parseFlags(rawArgs);
