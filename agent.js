@@ -80,6 +80,8 @@ const acct = (email) => (getAccounts([email])[0] || null);
 
 // Which app user owns a role's account, so a role run in the background uses that user's keys.
 function ownerOf(email) { try { return require('./accounts').ownerOf(email) || ''; } catch { return ''; } }
+// An account with no owner belongs to the admin pool, so its role uses the admin's provider keys.
+function adminId() { try { return (require('./auth').list().find((u) => u.role === 'admin') || {}).id || ''; } catch { return ''; } }
 // The provider keys a user may use: their own, with the shared OpenRouter key as a fallback.
 function keysFor(userId) {
   const p = store.providers[userId || ''] || {};
@@ -215,7 +217,7 @@ async function callGeminiWeb(sess, text) {
 
 // --- the brain. Picks the provider for this role and returns its text, or throws when it could not answer.
 async function ask(role, userText, sysOverride) {
-  const keys = keysFor(ownerOf(role.email));
+  const keys = keysFor(ownerOf(role.email) || adminId());   // owner-less account: fall back to the admin's keys
   const provider = role.provider || 'openrouter';
   const sys = sysOverride || [
     role.persona ? `You are this account. Personality and voice: ${role.persona}` : 'You are a friendly account.',
