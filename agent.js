@@ -453,6 +453,30 @@ async function gatherEvents(a, role) {
   return events;
 }
 
+// The agent's own read of group @-mentions, straight from Mobi's feed with its own cursor, so it does
+// not depend on the shared live feed the app uses (which is throttled and only keeps the last day). A
+// wider window picks up a backlog the account missed while the server was down.
+async function feedMentions(a) {
+  let me = String(a.uid || '');
+  if (!me) { try { const p = await mt.profile(a.token, undefined, a.device); me = String((p && p.data && p.data.id) || ''); if (me) a.uid = me; } catch {} }
+  if (!me) return { me: '', items: [] };
+  const out = []; let cursor = '', more = true, guard = 0;
+  while (more && guard++ < 20) {
+    const body = 'limit=500&days=7' + (cursor ? '&min_id=' + encodeURIComponent(cursor) : '');
+    let r; try { r = (await mt.call('/api/feeds/syncMessage', { _token: a.token }, body, undefined, a.device)).data || {}; } catch { break; }
+    if (r.status && r.status !== 'success') break;
+    const ms = Array.isArray(r.data) ? r.data : [];
+    for (const m of ms) {
+      let x = {}; try { x = JSON.parse(m.extra_data || '{}') || {}; } catch {}
+      const mn = x.mentioned_info; const ids = mn && Array.isArray(mn.user_ids) ? mn.user_ids.map(String) : [];
+      if (ids.includes(me) && String(m.from_user_id) !== me) out.push({ conv: m.conversation_id, id: Number(m.message_id || 0), text: String(m.title || ''), from: String(m.from_user_id || ''), name: String(m.nickname || '') });
+    }
+    if (ms.length) cursor = ms[ms.length - 1].id;
+    more = Boolean(r.has_more) && ms.length > 0;
+  }
+  return { me, items: out };
+}
+
 // --- one pass over one role.
 async function runRole(role) {
   const a = acct(role.email); if (!a) return;
@@ -530,7 +554,7 @@ async function runRole(role) {
   // reply in a group whenever this account is mentioned there (its name is tagged)
   if (tg.mention) {
     try {
-      const mn = await groups.mentions(role.email).catch(() => null);
+      const mn = await feedMentions(a).catch(() => null);
       const items = (mn && mn.items) || [];
       const seen = st.mentions || (st.mentions = {});
       // Reply to every unseen mention, backlog included. If the server was down and missed
@@ -542,7 +566,7 @@ async function runRole(role) {
         try {
           const txt = String(m.text).trim();
           const history = recall(st, m.conv);
-          const guide = 'Someone mentioned you in a group. Reply naturally to their latest message. A very short reply is fine, even just "thanks" or "thank you", or say a little more if it fits. Match the mood of the group.';
+          const guide = 'Someone mentioned you in a group. Reply naturally to their latest message. A very short reply is fine, even just "thanks" or "thank you", or say a little more if it fits. Match the mood of the group. Do not use dashes in your reply.';
           const prompt = history ? `${history}\n\n${guide}\n${txt}` : `${guide}\n${txt}`;
           const reply = await ask(role, prompt);
           keep(st, m.conv, 'They', txt);
