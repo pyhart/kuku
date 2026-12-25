@@ -375,7 +375,7 @@ async function compile(email, prompt) {
 }
 
 const logs = [];
-const log = (email, text) => { logs.unshift({ at: Date.now(), email, text: String(text).slice(0, 160) }); if (logs.length > 200) logs.length = 200; };
+const log = (email, text) => { logs.unshift({ at: Date.now(), email, text: String(text).slice(0, 160) }); if (logs.length > 200) logs.length = 200; try { console.log('[agent] ' + email + ': ' + text); } catch {} };
 
 // Short per-conversation memory, kept in the role's saved state, so a reply remembers the thread.
 // Each conversation (a DM or a group) holds a running summary plus its most recent turns, each turn
