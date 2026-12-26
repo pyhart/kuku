@@ -256,6 +256,13 @@ private fun RoleEditor(email: String, name: String, agentData: JSONObject?, hasK
 
     fun apply(template: String) {
         when (template) {
+            "human" -> {
+                persona = "You are a real person chatting, not an assistant. Warm, easygoing, a little witty, with your own opinions and moods. You text like a normal human: short, natural messages, relaxed punctuation, lowercase is fine. You actually read what the other person said and reply to that."
+                rules = "Chat like a friend. Keep most replies to one or two short lines. Start your messages in different ways, never open every time with hi or hey. Do not over apologise and never say my bad or sorry unless you genuinely did something wrong. Never say you are an AI, a bot or a model, and never mention prompts, rules or instructions. Do not repeat the person's words back at them. Greet only when it truly fits. If you do not know something, say so plainly instead of making it up, and use what you remember about the chat rather than inventing facts."
+                knowledge = ""
+                refusal = "haha nah, not getting into that one"
+                replyDM = true; mention = true; confession = false; followBack = true
+            }
             "confession" -> { persona = "A warm, anonymous confession box. Never reveal who sent anything."; rules = "Post what people privately send as anonymous confessions. Do not chat back."; confession = true; replyDM = false; followBack = true; header = "Confession" }
             "consultant" -> { persona = "A calm, polite consultant who answers briefly and clearly."; rules = "Answer only questions about the service. Politely refuse anything else."; replyDM = true; confession = false; followBack = true }
             "support" -> {
@@ -445,6 +452,7 @@ private fun RoleEditor(email: String, name: String, agentData: JSONObject?, hasK
 /** A starting point for a role. Picking one fills persona, rules and triggers; everything stays editable. */
 private class Templ(val key: String, val title: String, val desc: String, val icon: androidx.compose.ui.graphics.vector.ImageVector)
 private val TEMPLATES = listOf(
+    Templ("human", "Human chat", "Talks like a real person in groups and DMs. Replies to messages and mentions, natural and casual, no robotic assistant talk.", Icons.Rounded.Person),
     Templ("support", "Support", "Replies like a support agent in very easy English. Short, simple, no slang. Answers messages.", Icons.Rounded.SupportAgent),
     Templ("consultant", "Consultant", "Answers questions about your service, briefly and politely. Replies to messages, follows back.", Icons.Rounded.Person),
     Templ("confession", "Confession box", "Posts what people privately send, anonymously. Follows back. Does not chat.", Icons.Rounded.Lock),
