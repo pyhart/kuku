@@ -218,8 +218,10 @@ async function callGeminiWeb(sess, text) {
 // --- the brain. Picks the provider for this role and returns its text, or throws when it could not answer.
 async function ask(role, userText, sysOverride) {
   const keys = keysFor(ownerOf(role.email) || adminId());   // owner-less account: fall back to the admin's keys
-  const provider = role.provider || 'openrouter';
+  const a = acct(role.email);
+  const myName = (a && a.nickname) ? String(a.nickname).trim() : '';   // the account's own nickname is its name
   const sys = sysOverride || [
+    myName ? `Your name is ${myName}. That is the name people see and call you here, so own it and answer to it naturally.` : '',
     role.persona ? `You are this account. Personality and voice: ${role.persona}` : 'You are a friendly account.',
     role.rules ? `What you may do: ${role.rules}` : '',
     role.knowledge ? `Use only this knowledge; do not make things up beyond it:\n${role.knowledge}` : '',
@@ -229,24 +231,39 @@ async function ask(role, userText, sysOverride) {
   const text = String(userText || '').slice(0, 2000);
   const chain = [role.model, ...(role.fallbacks || [])].map((m) => String(m || '').trim()).filter(Boolean);
 
-  if (provider === 'gemini_web') return await callGeminiWeb(keys.geminiSession, (sys ? sys + '\n\n' : '') + text);
-  if (provider === 'anthropic') {
-    if (!keys.anthropic) throw new Error('No Anthropic key set for this account.');
-    let err; for (const m of (chain.length ? chain : ['claude-3-5-haiku-latest'])) { try { const r = await callAnthropic(keys.anthropic, m, sys, text, role.thinking); if (r) return r; } catch (e) { err = e; } }
-    throw err || new Error('Anthropic gave no answer.');
+  // Try the account's chosen provider first, then automatically fall back to any other provider the user
+  // has a key for, so a slow or dead provider (such as an expired Google session) still produces a reply.
+  const chosen = role.provider || 'openrouter';
+  const DEF = {
+    openrouter: ['deepseek/deepseek-chat-v3-0324:free', 'meta-llama/llama-3.3-70b-instruct:free'],
+    groq: ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'],
+    gemini: ['gemini-2.0-flash', 'gemini-1.5-flash'],
+    anthropic: ['claude-3-5-haiku-latest'],
+  };
+  const modelsFor = (p) => (p === chosen && chain.length ? chain : (DEF[p] || []));
+  const order = [chosen, ...['gemini_web', 'groq', 'openrouter', 'gemini', 'anthropic'].filter((p) => p !== chosen)];
+  let lastErr;
+  for (const p of order) {
+    try {
+      if (p === 'gemini_web') {
+        if (!(keys.geminiSession && (keys.geminiSession.cookie || keys.geminiSession.psid))) continue;
+        const r = await callGeminiWeb(keys.geminiSession, (sys ? sys + '\n\n' : '') + text); if (r) return r;
+      } else if (p === 'anthropic') {
+        if (!keys.anthropic) continue;
+        for (const m of modelsFor(p)) { try { const r = await callAnthropic(keys.anthropic, m, sys, text, role.thinking); if (r) return r; } catch (e) { lastErr = e; } }
+      } else if (p === 'gemini') {
+        if (!keys.gemini) continue;
+        for (const m of modelsFor(p)) { try { const r = await callGemini(keys.gemini, m, sys, text, role.thinking); if (r) return r; } catch (e) { lastErr = e; } }
+      } else if (p === 'groq') {
+        if (!keys.groq) continue;
+        for (const m of modelsFor(p)) { try { const r = await callGroq(keys.groq, m, sys, text, role.thinking); if (r) return r; } catch (e) { lastErr = e; } }
+      } else {
+        if (!keys.openrouter) continue;
+        const r = await callOpenRouter(keys.openrouter, modelsFor('openrouter'), sys, text, role.thinking); if (r) return r;
+      }
+    } catch (e) { lastErr = e; }
   }
-  if (provider === 'gemini') {
-    if (!keys.gemini) throw new Error('No Gemini key set for this account.');
-    let err; for (const m of (chain.length ? chain : ['gemini-1.5-flash'])) { try { const r = await callGemini(keys.gemini, m, sys, text, role.thinking); if (r) return r; } catch (e) { err = e; } }
-    throw err || new Error('Gemini gave no answer.');
-  }
-  if (provider === 'groq') {
-    if (!keys.groq) throw new Error('No Groq key set for this account.');
-    let err; for (const m of (chain.length ? chain : ['llama-3.1-8b-instant'])) { try { const r = await callGroq(keys.groq, m, sys, text, role.thinking); if (r) return r; } catch (e) { err = e; } }
-    throw err || new Error('Groq gave no answer.');
-  }
-  if (!keys.openrouter) throw new Error('No OpenRouter key set for this account.');
-  return await callOpenRouter(keys.openrouter, chain, sys, text, role.thinking);
+  throw lastErr || new Error('No AI provider could answer. Add a key under AI providers.');
 }
 
 // --- post as a given account (not the main one): the same call the app uses, with this account's token.
@@ -500,14 +517,17 @@ async function runRole(role) {
   if (tg.followBack) {
     try {
       const fr = await mt.relList(a.token, 'followers', a.uid, 0, undefined);
-      const ids = fr.map((u) => String(u.id)).filter(Boolean);
-      const seen = new Set(st.followers);
-      const fresh = ids.filter((id) => !seen.has(id));
-      if (st.followers.length === 0) { st.followers = ids.slice(0, 500); }   // first run: learn, don't mass-follow
-      else {
-        for (const id of fresh.slice(0, 10)) { try { await mt.follow(a.token, id, undefined, a.device); log(role.email, 'followed back ' + id); await sleep(800); } catch {} }
-        st.followers = [...new Set([...ids, ...st.followers])].slice(0, 500);
+      if (!Array.isArray(st.followers)) st.followers = [];
+      const done = new Set(st.followers);                      // everyone we have already followed back (persisted)
+      // Prefer Mobi's own flag (not following them yet); fall back to "not handled before" so new followers always get caught.
+      const pending = fr.filter((u) => u.id && !done.has(u.id) && u.following !== true).map((u) => u.id);
+      let did = 0;
+      for (const id of pending.slice(0, 15)) {                  // capped per run so a backlog drains over cycles, never a burst
+        try { await mt.follow(a.token, id, undefined, a.device); st.followers.push(id); did++; await sleep(700); }
+        catch (e) { log(role.email, 'follow back ' + id + ' failed: ' + e.message); }
       }
+      if (did) log(role.email, 'followed back ' + did + ' new follower' + (did === 1 ? '' : 's'));
+      st.followers = [...new Set(st.followers)].slice(-3000);
     } catch (e) { log(role.email, 'followers: ' + e.message); }
   }
 
@@ -570,7 +590,7 @@ async function runRole(role) {
           const prompt = history ? `${history}\n\n${guide}\n${txt}` : `${guide}\n${txt}`;
           const reply = await ask(role, prompt);
           keep(st, m.conv, 'They', txt);
-          if (reply) { await groups.send(m.conv, reply, role.email, { id: m.id, text: txt.slice(0, 200), type: 2 }); keep(st, m.conv, 'You', reply); if (role.summarize !== false) await compact(role, st, m.conv); log(role.email, 'replied to a mention in ' + m.conv); await sleep(1200); }
+          if (reply) { await groups.send(m.conv, reply, role.email, { id: m.id, text: txt.slice(0, 200), type: 2 }); keep(st, m.conv, 'You', reply); if (role.summarize !== false) await compact(role, st, m.conv); log(role.email, 'replied to a mention in ' + m.conv); await sleep(900); }
         } catch (e) { log(role.email, 'mention reply: ' + e.message); }
       }
       for (const m of items) seen[m.conv] = Math.max(seen[m.conv] || 0, Number(m.id) || 0);
@@ -586,7 +606,7 @@ async function loop() {
     beat = Date.now();
     const roles = Object.values(store.roles).filter((r) => r.enabled && withinHours(r.hours));
     for (const r of roles) { try { await runRole(r); } catch (e) { log(r.email, 'run: ' + e.message); } }
-    await sleep(roles.length ? 20000 : 60000);
+    await sleep(roles.length ? 12000 : 60000);
   }
 }
 function boot() { initDb().finally(() => loop().catch(() => { running = false; })); }

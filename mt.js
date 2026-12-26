@@ -19,6 +19,38 @@ const defaultAgent = new https.Agent({
   keepAliveMsecs: 30000
 });
 
+// Cache DNS results in-process. A burst of concurrent requests (feed scan, follower list, member
+// lookups) would otherwise fire a getaddrinfo per socket and swamp libuv's small DNS thread pool,
+// which then returns spurious ENOTFOUND / ETIMEDOUT even though the host is perfectly reachable.
+// We resolve each host at most once per TTL and, if a later lookup hiccups, serve the last good IP.
+const dns = require('dns');
+const dnsCache = new Map();          // hostname -> { address, family, at }
+const dnsPending = new Map();        // hostname -> [cb,...] waiting on one in-flight lookup
+const DNS_TTL = 5 * 60 * 1000;
+function cachedLookup(hostname, options, cb) {
+  if (typeof options === 'function') { cb = options; options = {}; }
+  options = options || {};
+  if (options.all) return dns.lookup(hostname, options, cb);   // callers wanting every address bypass the cache
+  const hit = dnsCache.get(hostname);
+  if (hit && (Date.now() - hit.at) < DNS_TTL) return process.nextTick(() => cb(null, hit.address, hit.family));
+  // Single-flight: a cold-cache burst must not fire one getaddrinfo per socket (that is the storm).
+  // The first caller does the lookup; everyone else for the same host rides on its result.
+  const waiting = dnsPending.get(hostname);
+  if (waiting) { waiting.push(cb); return; }
+  const list = [cb];
+  dnsPending.set(hostname, list);
+  dns.lookup(hostname, { family: options.family || 0 }, (err, address, family) => {
+    dnsPending.delete(hostname);
+    if (!err) dnsCache.set(hostname, { address, family, at: Date.now() });
+    const prev = dnsCache.get(hostname);                       // last good IP, if this attempt failed
+    for (const w of list) {
+      if (err) { if (prev) w(null, prev.address, prev.family); else w(err); }
+      else w(null, address, family);
+    }
+  });
+}
+cachedLookup(HOST, {}, () => {});    // warm the cache at startup so the first cycle never storms
+
 function toonData(jsonStr, ts) {
   const buf = Buffer.from(jsonStr, 'utf8');
   const chunks = [];
@@ -151,6 +183,7 @@ function requestRaw(method, pathAndQuery, body = null, agent = defaultAgent, dev
         method,
         headers,
         agent,
+        lookup: cachedLookup,
         timeout: 10000
       },
       (res) => {
