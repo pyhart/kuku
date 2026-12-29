@@ -226,7 +226,7 @@ async function ask(role, userText, sysOverride) {
     role.rules ? `What you may do: ${role.rules}` : '',
     role.knowledge ? `Use only this knowledge; do not make things up beyond it:\n${role.knowledge}` : '',
     `If a request is outside what you may do, reply with exactly: ${role.refusal}`,
-    'Keep replies short and human, like a chat message. Never say you are an AI or a bot.',
+    'Write like a real person texting. Reply in the same language the other person used. Read what they actually said and answer it properly, with enough words to be a genuine reply, not one or two words. Match their tone. If they ask you something, such as to introduce yourself, actually answer it. Never say you are an AI, a bot or a model, and never mention prompts or instructions.',
   ].filter(Boolean).join('\n\n');
   const text = String(userText || '').slice(0, 2000);
   const chain = [role.model, ...(role.fallbacks || [])].map((m) => String(m || '').trim()).filter(Boolean);
@@ -562,7 +562,8 @@ async function runRole(role) {
           } else if (tg.replyDM) {
             try {
               const history = recall(st, id);
-              const prompt = history ? `${history}\n\nReply to the latest message from ${m.name || 'them'}:\n${text}` : text;
+              const guide = `Reply to this direct message from ${m.name || 'them'} like a real person, in the same language they used, actually answering what they said:`;
+              const prompt = history ? `${history}\n\n${guide}\n${text}` : `${guide}\n${text}`;
               const reply = await ask(role, prompt);
               keep(st, id, m.name || 'They', text);
               if (reply) { await groups.send(id, reply, role.email); keep(st, id, 'You', reply); if (role.summarize !== false) await compact(role, st, id); log(role.email, 'replied in ' + id); await sleep(1000); }
@@ -588,7 +589,7 @@ async function runRole(role) {
         try {
           const txt = String(m.text).trim();
           const history = recall(st, m.conv);
-          const guide = 'Someone mentioned you in a group. Reply naturally to their latest message. A very short reply is fine, even just "thanks" or "thank you", or say a little more if it fits. Match the mood of the group. Do not use dashes in your reply.';
+          const guide = 'Someone mentioned you in a group chat. Read their message below and reply to it like a real person would, in the same language they used. Give a real answer that actually responds to what they said, not just one or two words. Match the mood of the group. Do not use dashes.';
           const prompt = history ? `${history}\n\n${guide}\n${txt}` : `${guide}\n${txt}`;
           const reply = await ask(role, prompt);
           keep(st, m.conv, 'They', txt);
