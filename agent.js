@@ -519,8 +519,10 @@ async function runRole(role) {
       const fr = await mt.relList(a.token, 'followers', a.uid, 0, undefined);
       if (!Array.isArray(st.followers)) st.followers = [];
       const done = new Set(st.followers);                      // everyone we have already followed back (persisted)
-      // Prefer Mobi's own flag (not following them yet); fall back to "not handled before" so new followers always get caught.
-      const pending = fr.filter((u) => u.id && !done.has(u.id) && u.following !== true).map((u) => u.id);
+      // Follow back any follower we have not handled yet. We do NOT trust Mobi's is_following flag here:
+      // on a followers row it reads true for everyone (they follow us), which would exclude the whole list.
+      // Re-following someone already mutual is harmless; the done-set stops us retrying the same id.
+      const pending = fr.filter((u) => u.id && !done.has(u.id)).map((u) => u.id);
       let did = 0;
       for (const id of pending.slice(0, 15)) {                  // capped per run so a backlog drains over cycles, never a burst
         try { await mt.follow(a.token, id, undefined, a.device); st.followers.push(id); did++; await sleep(700); }
