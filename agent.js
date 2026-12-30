@@ -67,9 +67,9 @@ const PROVIDER_MODELS = {
     'google/gemini-flash-1.5-8b', 'anthropic/claude-3.5-haiku', 'openai/gpt-4o-mini', 'meta-llama/llama-3.3-70b-instruct',
     'mistralai/mistral-nemo:free', 'qwen/qwen-2.5-72b-instruct',
   ],
-  anthropic: ['claude-3-5-haiku-latest', 'claude-3-5-sonnet-latest', 'claude-sonnet-4-5', 'claude-3-haiku-20240307'],
-  gemini: ['gemini-1.5-flash', 'gemini-1.5-flash-8b', 'gemini-2.0-flash', 'gemini-1.5-pro'],
-  groq: ['llama-3.1-8b-instant', 'llama-3.3-70b-versatile', 'openai/gpt-oss-20b', 'openai/gpt-oss-120b', 'gemma2-9b-it'],
+  anthropic: ['claude-haiku-4-5-20251001', 'claude-haiku-5-5', 'claude-sonnet-4-6', 'claude-sonnet-5-6'],
+  gemini: ['gemini-2.0-flash', 'gemini-1.5-flash', 'gemini-1.5-flash-8b', 'gemini-1.5-pro'],
+  groq: ['qwen/qwen3.8-27b', 'openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'allam-2-7b'],
   gemini_web: [],
 };
 const MODELS = PROVIDER_MODELS.openrouter;    // kept for the older /api/agent response shape
@@ -117,48 +117,66 @@ function withinHours(h) {
 // --- the providers. Each returns the model's text, or throws.
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0 Safari/537.36';
 
+const AI_TIMEOUT_MS = 12000;
+
 async function callOpenRouter(key, chain, sys, text, thinking) {
   if (!chain.length) throw new Error('No model chosen for this account.');
   const body = { models: chain, messages: [{ role: 'system', content: sys }, { role: 'user', content: text }], temperature: 0.7, max_tokens: 500 };
   if (thinking) body.reasoning = { effort: 'low' };
   const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
     method: 'POST', headers: { 'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json', 'X-Title': 'KUKU' }, body: JSON.stringify(body),
+    signal: AbortSignal.timeout(AI_TIMEOUT_MS),
   });
   if (!res.ok) throw new Error('OpenRouter error ' + res.status);
   const j = await res.json();
   return String(j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content || '').trim();
 }
+// Map retired/unavailable model aliases to current fast equivalents so stale DB configs never waste a 404 round-trip.
+const RETIRED_MODELS = {
+  'claude-3-5-haiku-latest': 'claude-haiku-4-5-20251001',
+  'claude-3-haiku-20240307': 'claude-haiku-4-5-20251001',
+  'llama-3.1-8b-instant': 'qwen/qwen3.8-27b',
+  'llama-3.3-70b-versatile': 'qwen/qwen3.8-27b',
+};
+const resolveModel = (m, fallback) => { const k = String(m || '').trim(); return RETIRED_MODELS[k] || k || fallback; };
+
 async function callAnthropic(key, model, sys, text, thinking) {
-  const body = { model: model || 'claude-3-5-haiku-latest', max_tokens: thinking ? 1500 : 500, messages: [{ role: 'user', content: text }] };
+  const body = { model: resolveModel(model, 'claude-haiku-4-5-20251001'), max_tokens: thinking ? 1500 : 500, messages: [{ role: 'user', content: text }] };
   if (sys) body.system = sys;
   if (thinking) body.thinking = { type: 'enabled', budget_tokens: 1024 }; else body.temperature = 0.7;
   const res = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST', headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' }, body: JSON.stringify(body),
+    signal: AbortSignal.timeout(AI_TIMEOUT_MS),
   });
   if (!res.ok) throw new Error('Anthropic error ' + res.status);
   const j = await res.json();
   return (Array.isArray(j.content) ? j.content : []).filter((p) => p && p.type === 'text').map((p) => p.text).join('').trim();
 }
 async function callGemini(key, model, sys, text, thinking) {
-  const m = model || 'gemini-1.5-flash';
+  const m = model || 'gemini-2.0-flash';
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent?key=${encodeURIComponent(key)}`;
   const body = { contents: [{ role: 'user', parts: [{ text }] }], generationConfig: { maxOutputTokens: thinking ? 1500 : 500, temperature: 0.7 } };
   if (sys) body.systemInstruction = { parts: [{ text: sys }] };
-  const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(AI_TIMEOUT_MS) });
   if (!res.ok) throw new Error('Gemini error ' + res.status);
   const j = await res.json();
   return (((j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || []).map((p) => p.text || '').join('')).trim();
 }
 // Groq: OpenAI-compatible chat/completions, fast and free-tier. See console.groq.com for a key.
 async function callGroq(key, model, sys, text, thinking) {
-  const body = { model: model || 'llama-3.1-8b-instant', messages: [{ role: 'system', content: sys }, { role: 'user', content: text }], temperature: 0.7, max_tokens: thinking ? 1500 : 500 };
+  const body = { model: resolveModel(model, 'qwen/qwen3.8-27b'), messages: [{ role: 'system', content: sys }, { role: 'user', content: text }], temperature: 0.7, max_tokens: thinking ? 1500 : 500 };
   const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
     method: 'POST', headers: { 'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    signal: AbortSignal.timeout(AI_TIMEOUT_MS),
   });
   if (!res.ok) throw new Error('Groq error ' + res.status);
   const j = await res.json();
   return String(j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content || '').trim();
 }
+// Cache Gemini web session tokens so we do not re-download the whole /app HTML on every single reply.
+const geminiTokenCache = new Map(); // cookieHash -> { at, bl, fsid, lang, ts }
+const GEMINI_TOKEN_TTL_MS = 30 * 60 * 1000;
+
 // Experimental: drive gemini.google.com with a saved Google session cookie (no key, uses the account's own plan).
 // Fragile by nature: Google may change this at any time or flag the account. Used only when it is chosen.
 async function callGeminiWeb(sess, text) {
@@ -176,13 +194,23 @@ async function callGeminiWeb(sess, text) {
   const p1 = cval('__Secure-1PAPISID'); if (p1) hp.push('SAPISID1PHASH ' + ts + '_' + sha1(ts + ' ' + p1 + ' ' + origin));
   const p3 = cval('__Secure-3PAPISID'); if (p3) hp.push('SAPISID3PHASH ' + ts + '_' + sha1(ts + ' ' + p3 + ' ' + origin));
   const authHeader = hp.join(' ');
-  const home = await fetch('https://gemini.google.com/app', { headers: H });
-  const html = await home.text();
-  const at = (html.match(/"SNlM0e":"(.*?)"/) || [])[1];
-  if (!at) throw new Error('Google session expired. Log in again under AI providers.');
-  const bl = (html.match(/"cfb2h":"(.*?)"/) || [])[1] || '';
-  const fsid = (html.match(/"FdrFJe":"(.*?)"/) || [])[1] || '';
-  const lang = (html.match(/"TuX5cc":"(.*?)"/) || [])[1] || 'en';
+  const cacheKey = sha1(cookie);
+  let tok = geminiTokenCache.get(cacheKey);
+  if (!tok || (Date.now() - tok.ts) > GEMINI_TOKEN_TTL_MS) {
+    const home = await fetch('https://gemini.google.com/app', { headers: H, signal: AbortSignal.timeout(AI_TIMEOUT_MS) });
+    const html = await home.text();
+    const at = (html.match(/"SNlM0e":"(.*?)"/) || [])[1];
+    if (!at) { geminiTokenCache.delete(cacheKey); throw new Error('Google session expired. Log in again under AI providers.'); }
+    tok = {
+      at,
+      bl: (html.match(/"cfb2h":"(.*?)"/) || [])[1] || '',
+      fsid: (html.match(/"FdrFJe":"(.*?)"/) || [])[1] || '',
+      lang: (html.match(/"TuX5cc":"(.*?)"/) || [])[1] || 'en',
+      ts: Date.now(),
+    };
+    geminiTokenCache.set(cacheKey, tok);
+  }
+  const { at, bl, fsid, lang } = tok;
   // The real request shape used by the web app (mirrors HanaokaYuzu/Gemini-API): an 81-slot array.
   const inner = new Array(81).fill(null);
   inner[0] = [String(text), 0, null, [], null, null, 0];
@@ -200,7 +228,9 @@ async function callGeminiWeb(sess, text) {
     method: 'POST',
     headers: { ...H, 'Content-Type': 'application/x-www-form-urlencoded;charset=utf-8', 'Origin': 'https://gemini.google.com', 'Referer': 'https://gemini.google.com/', 'X-Same-Domain': '1', 'x-goog-ext-525005358-jspb': JSON.stringify([crypto.randomUUID(), 1]), ...(authHeader ? { 'Authorization': authHeader, 'X-Goog-AuthUser': '0' } : {}) },
     body: new URLSearchParams({ at, 'f.req': freq }).toString(),
+    signal: AbortSignal.timeout(AI_TIMEOUT_MS),
   });
+  if (!res.ok) { geminiTokenCache.delete(cacheKey); throw new Error('Gemini web HTTP ' + res.status); }
   const body = await res.text();
   for (const line of body.split('\n')) {
     const s = line.trim();
@@ -212,6 +242,7 @@ async function callGeminiWeb(sess, text) {
       try { const p = JSON.parse(row[2]); const ans = p && p[4] && p[4][0] && p[4][0][1] && p[4][0][1][0]; if (ans) return String(ans).trim(); } catch {}
     }
   }
+  geminiTokenCache.delete(cacheKey);
   throw new Error('Gemini web gave no answer.');
 }
 
@@ -236,12 +267,13 @@ async function ask(role, userText, sysOverride) {
   const chosen = role.provider || 'openrouter';
   const DEF = {
     openrouter: ['deepseek/deepseek-chat-v3-0324:free', 'meta-llama/llama-3.3-70b-instruct:free'],
-    groq: ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'],
+    groq: ['qwen/qwen3.8-27b', 'openai/gpt-oss-20b'],
     gemini: ['gemini-2.0-flash', 'gemini-1.5-flash'],
-    anthropic: ['claude-3-5-haiku-latest'],
+    anthropic: ['claude-haiku-4-5-20251001', 'claude-haiku-5-5'],
   };
   const modelsFor = (p) => (p === chosen && chain.length ? chain : (DEF[p] || []));
-  const order = [chosen, ...['gemini_web', 'groq', 'openrouter', 'gemini', 'anthropic'].filter((p) => p !== chosen)];
+  // Prefer fast API providers ahead of fragile gemini_web scraping when falling back.
+  const order = [chosen, ...['groq', 'anthropic', 'openrouter', 'gemini', 'gemini_web'].filter((p) => p !== chosen)];
   let lastErr;
   for (const p of order) {
     try {
@@ -424,19 +456,25 @@ function keep(st, conv, who, text) {
 // Compact: once a thread gets long, fold the older turns into the running summary and keep only the
 // recent ones verbatim, so memory stays small but the gist is never lost. One cheap AI call, and only
 // when the thread has grown past the threshold.
+const compacting = new Set();
 async function compact(role, st, conv) {
   const e = convMem(st, conv);
   if (e.turns.length <= 16) return;                 // not long enough yet
-  const take = e.turns.length - 6;                  // keep the last 6 turns as-is
-  const old = e.turns.slice(0, take);
-  const base = e.summary ? `Earlier summary:\n${e.summary}\n\n` : '';
-  const transcript = old.map((t) => `${t.who}: ${t.text}`).join('\n');
+  const key = role.email + ':' + conv;
+  if (compacting.has(key)) return;
+  compacting.add(key);
   try {
+    const take = e.turns.length - 6;                  // keep the last 6 turns as-is
+    const old = e.turns.slice(0, take);
+    const base = e.summary ? `Earlier summary:\n${e.summary}\n\n` : '';
+    const transcript = old.map((t) => `${t.who}: ${t.text}`).join('\n');
     const sys = 'You keep a short running memory of a chat. Update the summary in 3 to 5 short sentences: who the people are, what they want, any decisions, and the tone. Keep only what helps future replies. Output only the summary, nothing else.';
     const s = await ask(role, `${base}New messages to fold in:\n${transcript}`, sys);
     if (s) { e.summary = String(s).slice(0, 1200); e.turns = e.turns.slice(take); }
     else if (e.turns.length > 24) e.turns = e.turns.slice(-16);
+    save();
   } catch { if (e.turns.length > 24) e.turns = e.turns.slice(-16); }   // on failure, just trim
+  finally { compacting.delete(key); }
 }
 
 // Collect what happened since last pass: new followers and new incoming messages.
@@ -470,18 +508,27 @@ async function gatherEvents(a, role) {
   return events;
 }
 
-// The agent's own read of group @-mentions, straight from Mobi's feed with its own cursor, so it does
-// not depend on the shared live feed the app uses (which is throttled and only keeps the last day). A
-// wider window picks up a backlog the account missed while the server was down.
-async function feedMentions(a) {
+// The agent's own read of group @-mentions, straight from Mobi's feed with its own persisted cursor,
+// so each cycle only fetches new messages instead of re-scanning 7 days every time.
+const authBadMsg = (r) => r && /login|token|auth/i.test(String(r.message || ''));
+async function feedMentions(a, st) {
   let me = String(a.uid || '');
   if (!me) { try { const p = await mt.profile(a.token, undefined, a.device); me = String((p && p.data && p.data.id) || ''); if (me) a.uid = me; } catch {} }
   if (!me) return { me: '', items: [] };
-  const out = []; let cursor = '', more = true, guard = 0;
-  while (more && guard++ < 20) {
-    const body = 'limit=500&days=7' + (cursor ? '&min_id=' + encodeURIComponent(cursor) : '');
+  const out = [];
+  let cursor = (st && st.mentionCursor) ? String(st.mentionCursor) : '';
+  const days = cursor ? 1 : 7;
+  let more = true, guard = 0, retried = false;
+  while (more && guard++ < (cursor ? 5 : 20)) {
+    const body = `limit=500&days=${days}` + (cursor ? '&min_id=' + encodeURIComponent(cursor) : '');
     let r; try { r = (await mt.call('/api/feeds/syncMessage', { _token: a.token }, body, undefined, a.device)).data || {}; } catch { break; }
-    if (r.status && r.status !== 'success') break;
+    if (r.status && r.status !== 'success') {
+      if (!retried && authBadMsg(r) && a.password) {
+        retried = true;
+        try { const l = await mt.login(a.email, a.password, undefined, a.device); if (l.ok) { a.token = l.token; guard--; continue; } } catch {}
+      }
+      break;
+    }
     const ms = Array.isArray(r.data) ? r.data : [];
     for (const m of ms) {
       let x = {}; try { x = JSON.parse(m.extra_data || '{}') || {}; } catch {}
@@ -491,6 +538,7 @@ async function feedMentions(a) {
     if (ms.length) cursor = ms[ms.length - 1].id;
     more = Boolean(r.has_more) && ms.length > 0;
   }
+  if (st && cursor) st.mentionCursor = cursor;
   return { me, items: out };
 }
 
@@ -512,93 +560,101 @@ async function runRole(role) {
   }
 
   const tg = role.triggers || {};
+  const tasks = [];
 
-  // follow back new followers
+  // follow back new followers (runs independently so slow AI replies never block it)
   if (tg.followBack) {
-    try {
-      const fr = await mt.relList(a.token, 'followers', a.uid, 0, undefined);
-      if (!Array.isArray(st.followers)) st.followers = [];
-      const done = new Set(st.followers);                      // everyone we have already followed back (persisted)
-      // Follow back any follower we have not handled yet. We do NOT trust Mobi's is_following flag here:
-      // on a followers row it reads true for everyone (they follow us), which would exclude the whole list.
-      // Re-following someone already mutual is harmless; the done-set stops us retrying the same id.
-      const pending = fr.filter((u) => u.id && !done.has(u.id)).map((u) => u.id);
-      let did = 0;
-      for (const id of pending.slice(0, 15)) {                  // capped per run so a backlog drains over cycles, never a burst
-        try { await mt.follow(a.token, id, undefined, a.device); st.followers.push(id); did++; await sleep(700); }
-        catch (e) { log(role.email, 'follow back ' + id + ' failed: ' + e.message); }
-      }
-      if (did) log(role.email, 'followed back ' + did + ' new follower' + (did === 1 ? '' : 's'));
-      st.followers = [...new Set(st.followers)].slice(-3000);
-    } catch (e) { log(role.email, 'followers: ' + e.message); }
+    tasks.push((async () => {
+      try {
+        const fr = await mt.relList(a.token, 'followers', a.uid, 0, undefined);
+        if (!Array.isArray(st.followers)) st.followers = [];
+        const done = new Set(st.followers);                      // everyone we have already followed back (persisted)
+        // Follow back any follower we have not handled yet. We do NOT trust Mobi's is_following flag here:
+        // on a followers row it reads true for everyone (they follow us), which would exclude the whole list.
+        // Re-following someone already mutual is harmless; the done-set stops us retrying the same id.
+        const pending = fr.filter((u) => u.id && !done.has(u.id)).map((u) => u.id);
+        let did = 0;
+        for (const id of pending.slice(0, 15)) {                  // capped per run so a backlog drains over cycles, never a burst
+          try { await mt.follow(a.token, id, undefined, a.device); st.followers.push(id); did++; await sleep(700); }
+          catch (e) { log(role.email, 'follow back ' + id + ' failed: ' + e.message); }
+        }
+        if (did) log(role.email, 'followed back ' + did + ' new follower' + (did === 1 ? '' : 's'));
+        st.followers = [...new Set(st.followers)].slice(-3000);
+      } catch (e) { log(role.email, 'followers: ' + e.message); }
+    })());
   }
 
   // read private chats, act on new incoming messages
   if (tg.replyDM || tg.confession) {
-    try {
-      const cv = await groups.conversations(role.email).catch(() => null);
-      const dms = ((cv && cv.items) || []).filter((c) => String(c.id).startsWith('sc_'));
-      for (const c of dms.slice(0, 20)) {
-        const id = c.id;
-        const h = await groups.history(id, role.email).catch(() => null);
-        const msgs = (h && h.messages) || [];
-        const me = String((h && h.me) || a.uid || '');
-        const last = Number(st.convs[id] || 0);
-        const incoming = msgs.filter((m) => Number(m.id) > last && String(m.from) !== me && String(m.text || '').trim());
-        if (!msgs.length) continue;
-        st.convs[id] = Math.max(last, ...msgs.map((m) => Number(m.id) || 0));
-        for (const m of incoming.slice(-3)) {
-          const text = String(m.text).trim();
-          if (tg.confession) {
-            // a confession account stays silent and posts what it was told, anonymously
-            try {
-              const c2 = role.confession || (role.confession = { header: 'Confession', count: 0 });
-              c2.count = (c2.count || 0) + 1;
-              const title = `${c2.header || 'Confession'} #${c2.count}`;
-              if (c2.asImage) await postCardAs(a, title, text); else await postAs(a, `${title}\n\n${text}`);
-              log(role.email, 'posted a confession (#' + c2.count + (c2.asImage ? ', card' : '') + ')');
-              await sleep(1200);
-            } catch (e) { log(role.email, 'confession post: ' + e.message); }
-          } else if (tg.replyDM) {
-            try {
-              const history = recall(st, id);
-              const guide = `Reply to this direct message from ${m.name || 'them'} like a real person, in the same language they used, actually answering what they said:`;
-              const prompt = history ? `${history}\n\n${guide}\n${text}` : `${guide}\n${text}`;
-              const reply = await ask(role, prompt);
-              keep(st, id, m.name || 'They', text);
-              if (reply) { await groups.send(id, reply, role.email); keep(st, id, 'You', reply); if (role.summarize !== false) await compact(role, st, id); log(role.email, 'replied in ' + id); await sleep(1000); }
-            } catch (e) { log(role.email, 'reply: ' + e.message); }
+    tasks.push((async () => {
+      try {
+        const cv = await groups.conversations(role.email).catch(() => null);
+        const dms = ((cv && cv.items) || []).filter((c) => String(c.id).startsWith('sc_'));
+        for (const c of dms.slice(0, 20)) {
+          const id = c.id;
+          const h = await groups.history(id, role.email).catch(() => null);
+          const msgs = (h && h.messages) || [];
+          const me = String((h && h.me) || a.uid || '');
+          const last = Number(st.convs[id] || 0);
+          const incoming = msgs.filter((m) => Number(m.id) > last && String(m.from) !== me && String(m.text || '').trim());
+          if (!msgs.length) continue;
+          st.convs[id] = Math.max(last, ...msgs.map((m) => Number(m.id) || 0));
+          for (const m of incoming.slice(-3)) {
+            const text = String(m.text).trim();
+            if (tg.confession) {
+              // a confession account stays silent and posts what it was told, anonymously
+              try {
+                const c2 = role.confession || (role.confession = { header: 'Confession', count: 0 });
+                c2.count = (c2.count || 0) + 1;
+                const title = `${c2.header || 'Confession'} #${c2.count}`;
+                if (c2.asImage) await postCardAs(a, title, text); else await postAs(a, `${title}\n\n${text}`);
+                log(role.email, 'posted a confession (#' + c2.count + (c2.asImage ? ', card' : '') + ')');
+                await sleep(1200);
+              } catch (e) { log(role.email, 'confession post: ' + e.message); }
+            } else if (tg.replyDM) {
+              try {
+                const history = recall(st, id);
+                const guide = `Reply to this direct message from ${m.name || 'them'} like a real person, in the same language they used, actually answering what they said:`;
+                const prompt = history ? `${history}\n\n${guide}\n${text}` : `${guide}\n${text}`;
+                const reply = await ask(role, prompt);
+                keep(st, id, m.name || 'They', text);
+                if (reply) { await groups.send(id, reply, role.email); keep(st, id, 'You', reply); if (role.summarize !== false) compact(role, st, id).catch(() => {}); log(role.email, 'replied in ' + id); await sleep(600); }
+              } catch (e) { log(role.email, 'reply: ' + e.message); }
+            }
           }
         }
-      }
-    } catch (e) { log(role.email, 'chats: ' + e.message); }
+      } catch (e) { log(role.email, 'chats: ' + e.message); }
+    })());
   }
 
   // reply in a group whenever this account is mentioned there (its name is tagged)
   if (tg.mention) {
-    try {
-      const mn = await feedMentions(a).catch(() => null);
-      const items = (mn && mn.items) || [];
-      const seen = st.mentions || (st.mentions = {});
-      // Reply to every unseen mention, backlog included. If the server was down and missed
-      // some, they are still unseen, so they get answered too. Capped per run so a big backlog
-      // drains over a few cycles instead of firing a burst that could get the account banned.
-      const fresh = items.filter((m) => Number(m.id) > (seen[m.conv] || 0) && String(m.text || '').trim()).sort((x, y) => x.id - y.id);
-      for (const m of fresh.slice(0, 5)) {
-        seen[m.conv] = Math.max(seen[m.conv] || 0, Number(m.id) || 0);
-        try {
-          const txt = String(m.text).trim();
-          const history = recall(st, m.conv);
-          const guide = 'Someone mentioned you in a group chat. Read their message below and reply to it like a real person would, in the same language they used. Give a real answer that actually responds to what they said, not just one or two words. Match the mood of the group. Do not use dashes.';
-          const prompt = history ? `${history}\n\n${guide}\n${txt}` : `${guide}\n${txt}`;
-          const reply = await ask(role, prompt);
-          keep(st, m.conv, 'They', txt);
-          if (reply) { await groups.send(m.conv, reply, role.email, { id: m.id, text: txt.slice(0, 200), type: 2 }); keep(st, m.conv, 'You', reply); if (role.summarize !== false) await compact(role, st, m.conv); log(role.email, 'replied to a mention in ' + m.conv); await sleep(900); }
-        } catch (e) { log(role.email, 'mention reply: ' + e.message); }
-      }
-      for (const m of items) seen[m.conv] = Math.max(seen[m.conv] || 0, Number(m.id) || 0);
-    } catch (e) { log(role.email, 'mentions: ' + e.message); }
+    tasks.push((async () => {
+      try {
+        const mn = await feedMentions(a, st).catch(() => null);
+        const items = (mn && mn.items) || [];
+        const seen = st.mentions || (st.mentions = {});
+        // Reply to every unseen mention, backlog included. If the server was down and missed
+        // some, they are still unseen, so they get answered too. Capped per run so a big backlog
+        // drains over a few cycles instead of firing a burst that could get the account banned.
+        const fresh = items.filter((m) => Number(m.id) > (seen[m.conv] || 0) && String(m.text || '').trim()).sort((x, y) => x.id - y.id);
+        for (const m of fresh.slice(0, 5)) {
+          seen[m.conv] = Math.max(seen[m.conv] || 0, Number(m.id) || 0);
+          try {
+            const txt = String(m.text).trim();
+            const history = recall(st, m.conv);
+            const guide = 'Someone mentioned you in a group chat. Read their message below and reply to it like a real person would, in the same language they used. Give a real answer that actually responds to what they said, not just one or two words. Match the mood of the group. Do not use dashes.';
+            const prompt = history ? `${history}\n\n${guide}\n${txt}` : `${guide}\n${txt}`;
+            const reply = await ask(role, prompt);
+            keep(st, m.conv, 'They', txt);
+            if (reply) { await groups.send(m.conv, reply, role.email, { id: m.id, text: txt.slice(0, 200), type: 2 }); keep(st, m.conv, 'You', reply); if (role.summarize !== false) compact(role, st, m.conv).catch(() => {}); log(role.email, 'replied to a mention in ' + m.conv); await sleep(600); }
+          } catch (e) { log(role.email, 'mention reply: ' + e.message); }
+        }
+        for (const m of items) seen[m.conv] = Math.max(seen[m.conv] || 0, Number(m.id) || 0);
+      } catch (e) { log(role.email, 'mentions: ' + e.message); }
+    })());
   }
+  await Promise.allSettled(tasks);
   save();
 }
 
@@ -609,7 +665,7 @@ async function loop() {
     beat = Date.now();
     const roles = Object.values(store.roles).filter((r) => r.enabled && withinHours(r.hours));
     for (const r of roles) { try { await runRole(r); } catch (e) { log(r.email, 'run: ' + e.message); } }
-    await sleep(roles.length ? 12000 : 60000);
+    await sleep(roles.length ? 5000 : 60000);
   }
 }
 function boot() { initDb().finally(() => loop().catch(() => { running = false; })); }
