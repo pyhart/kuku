@@ -1,3 +1,5 @@
+import java.net.URL
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -66,7 +68,7 @@ val fetchNodeMobile by tasks.registering {
         if (!zip.exists()) {
             val url = "https://github.com/nodejs-mobile/nodejs-mobile/releases/download/v$nodeMobileVersion/nodejs-mobile-v$nodeMobileVersion-android.zip"
             logger.lifecycle("Downloading nodejs-mobile $nodeMobileVersion ...")
-            java.net.URL(url).openStream().use { input -> zip.outputStream().use { input.copyTo(it) } }
+            zip.outputStream().use { out -> URL(url).openStream().use { inp -> inp.copyTo(out) } }
         }
         lib.parentFile.mkdirs()
         copy {
