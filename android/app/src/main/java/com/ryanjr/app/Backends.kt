@@ -20,11 +20,20 @@ object Backends {
 
     private fun norm(u: String) = normBase(u)
 
-    /** The saved list. Each entry is { url, name }. */
+    val LOCAL_URL = NodeService.LOCAL_URL
+    fun isLocal(u: String) = u.contains("127.0.0.1") || u.contains("localhost")
+
+    /** The always-present backend built into this phone. */
+    fun local(): JSONObject = obj("url" to LOCAL_URL, "name" to "This phone", "local" to true)
+
+    /** The saved remote list. Each entry is { url, name }. */
     fun list(): List<JSONObject> {
         val raw = Api.prefs.getString("backends", "[]") ?: "[]"
         return try { val a = JSONArray(raw); (0 until a.length()).mapNotNull { a.optJSONObject(it) } } catch (_: Exception) { emptyList() }
     }
+
+    /** The on-device backend first, then every saved remote one. This is what the UI shows. */
+    fun all(): List<JSONObject> = listOf(local()) + list().filter { !isLocal(it.optString("url")) }
 
     private fun save(items: List<JSONObject>) {
         Api.prefs.edit().putString("backends", JSONArray(items).toString()).apply()
@@ -42,8 +51,12 @@ object Backends {
         save(list().filter { it.optString("url") != u })
     }
 
-    /** Switch the app to this backend. */
-    fun connect(url: String) { Api.changeBase(norm(url)) }
+    /** Switch the app to this backend. Starts the on-device server when going local, stops it otherwise. */
+    fun connect(url: String) {
+        val u = norm(url)
+        Api.changeBase(u)
+        try { if (isLocal(u)) NodeService.start(Api.context) else NodeService.stop(Api.context) } catch (_: Throwable) {}
+    }
 
     /** Ask a backend who it is. Returns its device name, or null if it is unreachable or not a LIWOO backend. */
     suspend fun probe(url: String): String? = withContext(Dispatchers.IO) {
@@ -68,6 +81,8 @@ object Backends {
             if (norm(u) == norm(Api.base)) continue
             if (probe(u) != null) { connect(u); return true }
         }
-        return false
+        // Nothing remote answered: fall back to the backend built into this phone.
+        connect(LOCAL_URL)
+        return true
     }
 }

@@ -36,7 +36,7 @@ import kotlinx.coroutines.launch
 fun BackendsPage(back: () -> Unit) {
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
-    var items by remember { mutableStateOf(Backends.list()) }
+    var items by remember { mutableStateOf(Backends.all()) }
     var active by remember { mutableStateOf(Api.base) }
     var addUrl by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -82,7 +82,7 @@ fun BackendsPage(back: () -> Unit) {
                 Backends.connect(u); active = Api.base
                 scope.launch { Me.refresh() }
                 toast(ctx, "Connected to ${if (!n.isNullOrBlank() && n != "?") n else shortUrl(u)}")
-            }, onLongClick = { Backends.remove(u); items = Backends.list() }) {
+            }, onLongClick = { if (!b.optBoolean("local")) { Backends.remove(u); items = Backends.all() } }) {
                 Icon(Icons.Rounded.Dns, null); Spacer(Modifier.width(12.dp))
                 TitleSub(b.optString("name").ifBlank { shortUrl(u) }, u)
                 StatusDot(n)
@@ -103,7 +103,7 @@ fun BackendsPage(back: () -> Unit) {
                 scope.launch {
                     val n = Backends.probe(u)
                     if (n == null) toast(ctx, "Could not reach that backend")
-                    else { Backends.add(u, n); items = Backends.list(); addUrl = ""; toast(ctx, "Added $n") }
+                    else { Backends.add(u, n); items = Backends.all(); addUrl = ""; toast(ctx, "Added $n") }
                     busy = false
                 }
             }, Modifier.fillMaxWidth(), enabled = !busy) { Text(if (busy) "Checking…" else "Check and add") }

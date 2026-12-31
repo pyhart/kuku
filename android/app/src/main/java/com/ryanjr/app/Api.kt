@@ -25,6 +25,13 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         Api.init(this)
+        // First launch defaults to the backend built into this phone. The embedded
+        // Node server starts automatically whenever the chosen backend is local.
+        val p = getSharedPreferences("ryan", Context.MODE_PRIVATE)
+        if (!p.contains("base")) Api.changeBase(NodeService.LOCAL_URL)
+        if (Api.base.contains("127.0.0.1") || Api.base.contains("localhost")) {
+            try { NodeService.start(this) } catch (_: Throwable) {}
+        }
         Prefs.init(); ChatPrefs.init(); Backdrops.init(this); Me.hydrate()
     }
 }
@@ -32,6 +39,7 @@ class App : Application() {
 /** Talks to the Ryan Jr server (directly or through the relay). Same routes the website uses. */
 object Api {
     private lateinit var app: Application
+    val context: Context get() = app
     val prefs get() = app.getSharedPreferences("ryan", Context.MODE_PRIVATE)
 
     var base by mutableStateOf("https://mobi-suite.pages.dev")
