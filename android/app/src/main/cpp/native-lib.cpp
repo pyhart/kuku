@@ -5,12 +5,9 @@
 #include <cstring>
 #include <cstdlib>
 #include <android/log.h>
+#include "node.h"
 
 #define LOG(...) __android_log_print(ANDROID_LOG_INFO, "liwoo-node", __VA_ARGS__)
-
-// nodejs-mobile exposes this C entry point in libnode.so. It is not declared in
-// node.h, so we declare it ourselves; the linker resolves it against libnode.so.
-extern "C" int node_start(int argc, char *argv[]);
 
 extern "C" jint JNICALL
 Java_com_ryanjr_app_NodeService_startNodeWithArguments(JNIEnv *env, jobject /* this */, jobjectArray arguments) {
@@ -41,7 +38,7 @@ Java_com_ryanjr_app_NodeService_startNodeWithArguments(JNIEnv *env, jobject /* t
     }
 
     LOG("starting node with %d args", (int) count);
-    int result = node_start((int) count, argv);
+    int result = node::Start((int) count, argv);
     LOG("node exited with %d", result);
 
     free(argv);
