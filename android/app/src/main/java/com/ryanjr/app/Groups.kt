@@ -584,6 +584,7 @@ private fun ChatsHome(
             }
         } else {
             // Joining shows in Processes (the floating button), not here.
+            if (shown.isEmpty()) item { Text("No groups yet. Tap + to find and join one.", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)) }
             items(shown.size, key = { "g_" + shown[it].optString("id") }) { k ->
                 val g = shown[k]
                 val gid = g.optString("id")

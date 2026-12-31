@@ -603,6 +603,7 @@ fun LogsScreen(back: () -> Unit) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { o.forEach { (k, l) -> FilterChip(kind == k, { kind = k }, { Text(l, maxLines = 1) }) } }
             ErrorLine(err); Spacer(Modifier.height(8.dp))
         }
+        if (items.isEmpty()) item { Text("No logs yet.", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)) }
         items(items.size) { i -> val l = items[i]; Seg(i, items.size) { TitleSub(l.optString("message"), "${l.optString("kind")} · ${df.format(Date(l.optLong("t")))}") } }
     }
 }

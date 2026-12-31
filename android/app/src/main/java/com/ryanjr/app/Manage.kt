@@ -96,6 +96,7 @@ fun AccountsScreen(create: () -> Unit) {
             }
             Spacer(Modifier.height(8.dp))
         }
+        if (list.isEmpty()) item { Text("No accounts yet. Add one with the + button.", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)) }
         items(list.size) { i ->
             val a = list[i]
             Seg(i, list.size, onClick = { AcctRecent.touch(a.optString("email")); edit = a }, card = true) {
@@ -281,6 +282,7 @@ fun HistoryScreen(back: (() -> Unit)? = null) {
     if (ask) Confirm("Clear the history?", { ask = false; scope.launch { try { Api.post("/api/history/clear"); items = emptyList() } catch (_: ApiError) {} } }, { ask = false })
     val df = remember { SimpleDateFormat("d MMM, HH:mm", Locale.getDefault()) }
     Screen("History", back, actions = { IconButton({ ask = true }) { Icon(Icons.Rounded.DeleteOutline, "Clear") } }) {
+        if (items.isEmpty()) item { Text("Nothing here yet.", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)) }
         items(items.size) { i ->
             val h = items[i]
             Seg(i, items.size) {
