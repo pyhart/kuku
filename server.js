@@ -7,6 +7,7 @@ const http = require('http');
 const mt = require('./mt');
 const { ViewRunner } = require('./runner');
 const proxyLib = require('./proxy');
+const proxyFetch = require('./proxyfetch');
 const accountsLib = require('./accounts');
 const gmailLib = require('./gmail');
 const mailbox = require('./mailbox');
@@ -1124,6 +1125,20 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
+    // Auto-fetch free proxies from public no-key lists, test them, add the working ones.
+    if (req.method === 'GET' && url.pathname === '/api/proxy/fetch/status') {
+      return json(res, 200, proxyFetch.status());
+    }
+    if (req.method === 'POST' && url.pathname === '/api/proxy/fetch') {
+      // fire-and-forget: fetch + test + add in the background; the page polls /status
+      return json(res, 200, { ...proxyFetch.kick(), started: true });
+    }
+    if (req.method === 'POST' && url.pathname === '/api/proxy/fetch/auto') {
+      const body = await readBody(req);
+      const c = proxyFetch.setAuto(Boolean(body.on), body.intervalMin);
+      return json(res, 200, { ok: true, auto: c.auto, intervalMin: c.intervalMin });
+    }
+
     /* ---------------- accounts + likes ---------------- */
     if (req.method === 'GET' && url.pathname === '/api/accounts') {
       const sc = acctScope(req);
@@ -1581,6 +1596,7 @@ server.listen(PORT, '0.0.0.0', () => {
     require('./groups').setAccountProvider(acctsFor);
     require('./feeder').setAccountProvider(acctsFor);
     try { const ag = require('./agent'); ag.setAccountProvider(acctsFor); ag.boot(); } catch (e) { console.error('agent:', e.message); }
+    try { proxyFetch.init({ store: { load: loadProxyConfig, save: saveProxyConfig }, log: (t, m) => { try { logs.add(t, m); } catch {} console.log('  [' + t + '] ' + m); } }); } catch (e) { console.error('proxyfetch:', e.message); }
     g.boot();
   } catch (e) { console.error('grabber:', e.message); }
   setTimeout(resumeBulkJob, 8000);

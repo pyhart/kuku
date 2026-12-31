@@ -600,6 +600,20 @@
           </div>
           <div id="proxyProg" class="proxy-prog hidden"><div class="pp-track"><div class="pp-fill"></div></div><small class="pp-text"></small></div>
           <div id="proxyResults" class="proxy-results hidden"></div>
+          <label class="row-item"><span>Auto-fetch free proxies</span><input id="proxyAutoFetch" class="switch" type="checkbox"></label>
+          <div class="row-item">
+            <span>Check every</span>
+            <select id="proxyFetchInterval" class="mini-select">
+              <option value="30">30 min</option>
+              <option value="60" selected>1 hour</option>
+              <option value="120">2 hours</option>
+              <option value="360">6 hours</option>
+            </select>
+          </div>
+          <div class="row-item proxy-actions">
+            <button id="proxyFetchNow" class="btn ghost sm" type="button" title="Fetch from public lists, test, and add the working ones now">Fetch now</button>
+            <small id="proxyFetchStatus" class="muted"></small>
+          </div>
         </div>
 
         <div class="group-title">License</div>

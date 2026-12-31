@@ -546,6 +546,7 @@ async function loadProxy() {
   $('proxyCount').textContent = c.count;
   $('proxyList').value = (c.proxies || []).join('\n');
   setProxyMode(c.mode);
+  loadFetchStatus();
 }
 
 async function saveProxy(silent) {
@@ -654,6 +655,42 @@ $('proxyClean').onclick = async () => {
     btn.disabled = false;
     btn.textContent = label;
   }
+};
+
+/* ---- auto-fetch free proxies ---- */
+function showFetchStatus(s) {
+  if (!s) return;
+  if ($('proxyAutoFetch')) $('proxyAutoFetch').checked = !!s.auto;
+  if ($('proxyFetchInterval') && s.intervalMin) $('proxyFetchInterval').value = String(s.intervalMin);
+  const el = $('proxyFetchStatus'); if (!el) return;
+  if (s.running) { el.textContent = `Testing ${s.done}/${s.total}…`; return; }
+  if (s.lastRun) {
+    const mins = Math.max(0, Math.round((Date.now() - s.lastRun) / 60000));
+    el.textContent = `Last run ${mins === 0 ? 'just now' : mins + ' min ago'} · added ${s.lastAdded} (found ${s.lastFound})` + (s.error ? ' · ' + s.error : '');
+  } else el.textContent = s.error || '';
+}
+async function loadFetchStatus() { try { showFetchStatus(await api('/api/proxy/fetch/status')); } catch {} }
+let fetchPoll = null;
+function pollFetch() {
+  if (fetchPoll) clearInterval(fetchPoll);
+  fetchPoll = setInterval(async () => {
+    let s; try { s = await api('/api/proxy/fetch/status'); } catch { return; }
+    showFetchStatus(s);
+    if (!s.running) { clearInterval(fetchPoll); fetchPoll = null; loadProxy().catch(() => {}); }
+  }, 1500);
+}
+if ($('proxyAutoFetch')) $('proxyAutoFetch').onchange = async () => {
+  try { await post('/api/proxy/fetch/auto', { on: $('proxyAutoFetch').checked, intervalMin: Number($('proxyFetchInterval').value) }); toast($('proxyAutoFetch').checked ? 'Auto-fetch on' : 'Auto-fetch off'); }
+  catch (err) { toast(err.message); }
+};
+if ($('proxyFetchInterval')) $('proxyFetchInterval').onchange = async () => {
+  if (!$('proxyAutoFetch').checked) return;
+  try { await post('/api/proxy/fetch/auto', { on: true, intervalMin: Number($('proxyFetchInterval').value) }); } catch {}
+};
+if ($('proxyFetchNow')) $('proxyFetchNow').onclick = async () => {
+  const btn = $('proxyFetchNow'); btn.disabled = true; const label = btn.textContent; btn.textContent = 'Fetching…';
+  try { await post('/api/proxy/fetch', {}); pollFetch(); }
+  catch (err) { toast(err.message); } finally { setTimeout(() => { btn.disabled = false; btn.textContent = label; }, 1500); }
 };
 
 /* ---------------- target / search ---------------- */
