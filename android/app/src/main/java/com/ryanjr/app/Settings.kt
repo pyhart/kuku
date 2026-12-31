@@ -159,7 +159,7 @@ fun BackupPage(back: () -> Unit) {
             try {
                 val t = ctx.contentResolver.openInputStream(uri)!!.use { String(it.readBytes()) }
                 val o = JSONObject(t)
-                if (o.optString("app") != "kuku-backup") { toast(ctx, "That is not a KUKU backup file."); return@launch }
+                if (o.optString("app") != "kuku-backup") { toast(ctx, "That is not a LIWOO backup file."); return@launch }
                 val cats = o.optJSONArray("categories")
                 importSel = if (cats != null) (0 until cats.length()).map { cats.optString(it) }.toSet() else catalog.map { it.first }.toSet()
                 importObj = o
@@ -170,7 +170,7 @@ fun BackupPage(back: () -> Unit) {
     exportSel?.let { sel ->
         AlertDialog(
             onDismissRequest = { exportSel = null },
-            confirmButton = { TextButton({ val chosen = sel; exportSel = null; scope.launch { try { pending = Api.text("/api/backup/export?cats=" + chosen.joinToString(",")); create.launch("kuku-backup.json") } catch (e: ApiError) { toast(ctx, e.message ?: "Could not export") } } }, enabled = sel.isNotEmpty()) { Text("Export") } },
+            confirmButton = { TextButton({ val chosen = sel; exportSel = null; scope.launch { try { pending = Api.text("/api/backup/export?cats=" + chosen.joinToString(",")); create.launch("liwoo-backup.json") } catch (e: ApiError) { toast(ctx, e.message ?: "Could not export") } } }, enabled = sel.isNotEmpty()) { Text("Export") } },
             dismissButton = { TextButton({ exportSel = null }) { Text("Cancel") } },
             title = { Text("What to export") },
             text = { Column { catalog.forEach { (k, l) -> Row(Modifier.fillMaxWidth().clickable { exportSel = if (k in sel) sel - k else sel + k }, verticalAlignment = Alignment.CenterVertically) { Checkbox(k in sel, { on -> exportSel = if (on) sel + k else sel - k }); Text(l, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium) } } } },

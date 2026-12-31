@@ -609,7 +609,7 @@ private fun ChatsHome(
             Column {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) { Text("Keep chats updated", Modifier.weight(1f)); Switch(sync, setSync) }
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton({ exportFile.launch("kuku-chats.json") }, Modifier.weight(1f)) { Text("Export", maxLines = 1) }
+                    OutlinedButton({ exportFile.launch("liwoo-chats.json") }, Modifier.weight(1f)) { Text("Export", maxLines = 1) }
                     OutlinedButton({ importFile.launch(arrayOf("application/json", "text/plain", "*/*")) }, Modifier.weight(1f)) { Text("Import", maxLines = 1) }
                 }
             }

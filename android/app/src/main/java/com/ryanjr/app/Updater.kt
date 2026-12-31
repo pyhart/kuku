@@ -27,13 +27,13 @@ object Updater {
         return if (j.optLong("code") > installedCode(ctx)) j else null
     }
 
-    /** Saves the build to Downloads/KUKU.apk and returns where it is. */
+    /** Saves the build to Downloads/LIWOO.apk and returns where it is. */
     suspend fun download(ctx: Context, onProgress: (Int) -> Unit): Uri {
         if (Build.VERSION.SDK_INT < 29) throw ApiError("Updating inside the app needs Android 10 or newer.")
         val cr = ctx.contentResolver
-        try { cr.delete(MediaStore.Downloads.EXTERNAL_CONTENT_URI, "${MediaStore.MediaColumns.DISPLAY_NAME}=?", arrayOf("KUKU.apk")) } catch (_: Exception) {}
+        try { cr.delete(MediaStore.Downloads.EXTERNAL_CONTENT_URI, "${MediaStore.MediaColumns.DISPLAY_NAME}=?", arrayOf("LIWOO.apk")) } catch (_: Exception) {}
         val v = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, "KUKU.apk")
+            put(MediaStore.MediaColumns.DISPLAY_NAME, "LIWOO.apk")
             put(MediaStore.MediaColumns.MIME_TYPE, "application/vnd.android.package-archive")
             put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
             put(MediaStore.MediaColumns.IS_PENDING, 1)

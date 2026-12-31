@@ -11,7 +11,7 @@ import kotlinx.coroutines.launch
 /** Settings: the theme stays on this phone, the rest follows your license like on the website. */
 object Prefs {
     var theme by mutableStateOf("auto")
-    var palette by mutableStateOf("crimson")
+    var palette by mutableStateOf("liwoo")
     var momentCols by mutableIntStateOf(2)   // Moments layout: 1 = one below another, 2 = two side by side
     var retries by mutableIntStateOf(4)
     var defViews by mutableStateOf("100")
@@ -21,7 +21,7 @@ object Prefs {
 
     fun init() {
         theme = Api.prefs.getString("theme", "auto") ?: "auto"
-        palette = Api.prefs.getString("palette", "crimson") ?: "crimson"
+        palette = Api.prefs.getString("palette", "liwoo") ?: "liwoo"
         momentCols = Api.prefs.getInt("momentCols", 2)
         retries = Api.prefs.getInt("retries", 4)
         defViews = Api.prefs.getString("defViews", "100") ?: "100"
@@ -80,7 +80,7 @@ object Notifier {
         val nm = ctx.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel("done", "Finished", NotificationManager.IMPORTANCE_DEFAULT))
         nm.notify(text.hashCode(), NotificationCompat.Builder(ctx, "done").setSmallIcon(android.R.drawable.stat_notify_more)
-            .setContentTitle("KUKU").setContentText(text).setAutoCancel(true).build())
+            .setContentTitle("LIWOO").setContentText(text).setAutoCancel(true).build())
     }
 }
 

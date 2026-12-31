@@ -34,7 +34,7 @@ object Viewer {
 
 private fun save(ctx: Context, url: String) {
     try {
-        val name = "KUKU-" + System.currentTimeMillis() + (url.substringBefore('?').substringAfterLast('.', "jpg").takeIf { it.length in 3..4 } ?: "jpg").let { "." + it }
+        val name = "LIWOO-" + System.currentTimeMillis() + (url.substringBefore('?').substringAfterLast('.', "jpg").takeIf { it.length in 3..4 } ?: "jpg").let { "." + it }
         val req = DownloadManager.Request(Uri.parse(url)).setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
             .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
         (ctx.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).enqueue(req)
