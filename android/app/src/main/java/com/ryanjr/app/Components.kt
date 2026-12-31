@@ -97,6 +97,11 @@ fun Modifier.pressable(shape: androidx.compose.ui.graphics.Shape, onClick: () ->
 
 fun toast(ctx: android.content.Context, msg: String) = Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
 
+/** Gift boxes keep one warm, festive look everywhere, whatever theme is on. */
+val GiftA = androidx.compose.ui.graphics.Color(0xFFEE6A2A)
+val GiftB = androidx.compose.ui.graphics.Color(0xFFC53A12)
+val GiftInk = androidx.compose.ui.graphics.Color(0xFFD9541C)
+
 /** Height of the bottom tab bar. Pages scroll underneath it (glass look) and keep this much room at the end. */
 val LocalBottomInset = compositionLocalOf { 0.dp }
 val LocalOpenProfile = compositionLocalOf<(() -> Unit)?> { null }

@@ -264,7 +264,7 @@ private fun scanMentions(email: String, names: Map<String, Pair<String, String>>
     return out.sortedByDescending { it.optLong("at") }
 }
 
-// A full screen to drop a gift box: a live purple preview, then the amount, people, split and message.
+// A full screen to drop a gift box: a live preview, then the amount, people, split and message.
 @Composable
 private fun DropBoxScreen(convId: String, email: String, close: () -> Unit) {
     val scope = rememberCoroutineScope()
@@ -278,7 +278,7 @@ private fun DropBoxScreen(convId: String, email: String, close: () -> Unit) {
     BackHandler { close() }
     Screen("Drop a gift box", onBack = close, profile = false) {
         item {
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Brush.verticalGradient(listOf(Color(0xFF8B5CF6), Color(0xFF6D28D9)))).padding(22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Brush.verticalGradient(listOf(GiftA, GiftB))).padding(22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Icon(painterResource(R.drawable.ic_gift), null, tint = Color.White, modifier = Modifier.size(56.dp))
                 Spacer(Modifier.height(10.dp))
                 Text(if (amt > 0) "$amt points" else "Gift box", style = MaterialTheme.typography.headlineSmall, color = Color.White)
@@ -287,7 +287,7 @@ private fun DropBoxScreen(convId: String, email: String, close: () -> Unit) {
                 if (desc.isNotBlank()) { Spacer(Modifier.height(8.dp)); Text(desc, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.9f), maxLines = 2, overflow = TextOverflow.Ellipsis) }
             }
             Spacer(Modifier.height(18.dp))
-            OutlinedTextField(amount, { v -> amount = v.filter { it.isDigit() } }, Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(16.dp), label = { Text("Total points") }, leadingIcon = { Icon(painterResource(R.drawable.ic_gift), null, tint = Color(0xFF8B5CF6)) })
+            OutlinedTextField(amount, { v -> amount = v.filter { it.isDigit() } }, Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(16.dp), label = { Text("Total points") }, leadingIcon = { Icon(painterResource(R.drawable.ic_gift), null, tint = GiftInk) })
             Spacer(Modifier.height(12.dp))
             OutlinedTextField(count, { v -> count = v.filter { it.isDigit() } }, Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(16.dp), label = { Text("How many people") })
             Spacer(Modifier.height(12.dp))
@@ -918,7 +918,7 @@ private fun ChatPage(id: String, name: String, image: String, email: String, cho
                             Spacer(Modifier.width(8.dp))
                         } else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             IconButton({ pick.launch("image/*") }) { Icon(Icons.Rounded.AttachFile, "Picture") }
-                            IconButton({ dropOpen = true }) { Icon(painterResource(R.drawable.ic_gift), "Drop a gift box", tint = Color(0xFF8B5CF6)) }
+                            IconButton({ dropOpen = true }) { Icon(painterResource(R.drawable.ic_gift), "Drop a gift box", tint = GiftInk) }
                             OutlinedTextField(text, { text = it }, Modifier.weight(1f), singleLine = true, shape = RoundedCornerShape(24.dp), placeholder = { Text("Message") },
                                 colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Color.Transparent, unfocusedBorderColor = Color.Transparent))
                         }
@@ -1032,7 +1032,7 @@ private fun ChatPage(id: String, name: String, image: String, email: String, cho
                                             LaunchedEffect(boxId) { if (boxId != 0L && info == null) loadBox(boxId) }
                                             Column(
                                                 Modifier.clip(RoundedCornerShape(14.dp))
-                                                    .background(Brush.verticalGradient(listOf(Color(0xFF8B5CF6), Color(0xFF6D28D9))))
+                                                    .background(Brush.verticalGradient(listOf(GiftA, GiftB)))
                                                     .clickable(enabled = boxId != 0L && got == null) { claimBox(boxId) }
                                                     .padding(14.dp, 12.dp).widthIn(min = 170.dp),
                                             ) {
