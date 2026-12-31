@@ -11,7 +11,7 @@ import kotlinx.coroutines.launch
 /** Settings: the theme stays on this phone, the rest follows your license like on the website. */
 object Prefs {
     var theme by mutableStateOf("auto")
-    var palette by mutableStateOf("crimson")
+    var palette by mutableStateOf("sunset")
     var momentCols by mutableIntStateOf(2)   // Moments layout: 1 = one below another, 2 = two side by side
     var retries by mutableIntStateOf(4)
     var defViews by mutableStateOf("100")
@@ -21,7 +21,7 @@ object Prefs {
 
     fun init() {
         theme = Api.prefs.getString("theme", "auto") ?: "auto"
-        palette = Api.prefs.getString("palette", "crimson") ?: "crimson"
+        palette = Api.prefs.getString("palette", "sunset") ?: "sunset"
         momentCols = Api.prefs.getInt("momentCols", 2)
         retries = Api.prefs.getInt("retries", 4)
         defViews = Api.prefs.getString("defViews", "100") ?: "100"

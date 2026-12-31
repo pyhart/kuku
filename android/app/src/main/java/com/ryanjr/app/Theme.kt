@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.dp
 class Palette(val id: String, val label: String, val light: Color, val dark: Color)
 
 val Palettes = listOf(
+    Palette("sunset", "Sunset", Color(0xFFDB531F), Color(0xFFFF8A5C)),
     Palette("crimson", "Crimson", Color(0xFF9E1B32), Color(0xFFD93C56)),
     Palette("wine", "Wine", Color(0xFF6D1230), Color(0xFFC94A74)),
     Palette("rose", "Rose", Color(0xFFC2305A), Color(0xFFF0698C)),
