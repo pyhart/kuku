@@ -205,9 +205,10 @@ private fun RoleEditor(email: String, name: String, agentData: JSONObject?, hasK
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
     var r by remember { mutableStateOf<JSONObject?>(null) }
-    LaunchedEffect(email) { try { r = Api.get("/api/agent/role?email=" + Api.enc(email)) } catch (_: ApiError) {} }
+    var loadErr by remember { mutableStateOf("") }
+    LaunchedEffect(email) { try { r = Api.get("/api/agent/role?email=" + Api.enc(email)) } catch (e: ApiError) { loadErr = e.message ?: "Could not load this role" } }
     val d = r
-    if (d == null) { Screen(name, close) { item { Text("Loading", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)) } }; return }
+    if (d == null) { Screen(name, close) { item { Text(loadErr.ifBlank { "Loading…" }, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)) } }; return }
 
     var enabled by remember { mutableStateOf(d.optBoolean("enabled")) }
     var provider by remember { mutableStateOf(d.optString("provider").ifBlank { "openrouter" }) }

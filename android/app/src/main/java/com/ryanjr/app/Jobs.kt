@@ -108,6 +108,7 @@ fun BooksScreen(open: (String, String) -> Unit, favs: () -> Unit, comment: () ->
         val p = book.picked
         if (p == null) {
             bookPicker(book, scope)
+            if (book.items.isEmpty() && book.q.isNotBlank() && !book.busy) item { Text("Nothing found.", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)) }
             if (book.items.isEmpty() && book.q.isBlank() && recent.isNotEmpty()) {
                 item { SectionTitle("Recent") }
                 items(recent.size) { k ->
