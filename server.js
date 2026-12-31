@@ -25,13 +25,19 @@ mailbox.setKeepProvider(async () => {      // local workers plus the ones stored
   } catch { return null; }
 });
 
-// When the license becomes valid, pull your accounts and mailboxes from MongoDB and merge them in.
-license.onValid(async () => {
+// Pull shared state (accounts, mailboxes, main, presets, favourites, proxies) from the
+// cloud and merge it in. Runs when the license becomes valid, and on demand from /api/sync/now,
+// so any server (the one on your phone, your always-on PC, a VPS) can sync with the others when you choose.
+async function syncAll() {
   const a = await accountsLib.syncFromCloud();
   await mailbox.syncFromCloud();
   try { await mainLib.syncFromCloud(); await presetsSync(); await favoritesSync(); } catch {}
   await syncProxiesFromCloud();
   cloud.markReady('prefs');
+  return { total: a.total, pulled: a.pulled };
+}
+license.onValid(async () => {
+  const a = await syncAll();
   console.log(`  license ok: ${a.total} Mobi accounts in sync (${a.pulled} pulled from the cloud)`);
 });
 const likesLib = require('./likes');
@@ -1049,6 +1055,12 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && url.pathname === '/api/history/clear') {
       try { fs.unlinkSync(HISTORY_FILE); } catch {}
       return json(res, 200, { ok: true });
+    }
+
+    // Sync this server with the others on demand: pull the latest shared state and merge it in.
+    if (req.method === 'POST' && url.pathname === '/api/sync/now') {
+      try { const r = await syncAll(); return json(res, 200, { ok: true, ...r }); }
+      catch (e) { return json(res, 200, { ok: false, error: String(e && e.message || e) }); }
     }
 
     if (req.method === 'GET' && url.pathname === '/api/proxy') {

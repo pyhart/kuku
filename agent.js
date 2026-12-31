@@ -94,6 +94,58 @@ function keysFor(userId) {
   };
 }
 
+/* ---- Live model catalog -------------------------------------------------
+ * The picker should show every model a provider offers, not a short hand list.
+ * We fetch each provider's /models endpoint (OpenRouter's is public, so its
+ * full catalogue shows even before any key is added), cache it, and merge it
+ * with the static suggestions. Refreshes in the background, throttled. */
+const modelCache = {};            // provider -> { at, list }
+const MODEL_TTL = 10 * 60 * 1000;
+async function httpModels(url, headers) {
+  const res = await fetch(url, { headers: headers || {} });
+  if (!res.ok) throw new Error('http ' + res.status);
+  return res.json();
+}
+async function fetchProviderModels(provider, keys) {
+  try {
+    if (provider === 'openrouter') {
+      const d = await httpModels('https://openrouter.ai/api/v1/models');
+      return (d.data || []).map((m) => m.id).filter(Boolean);
+    }
+    if (provider === 'groq' && keys.groq) {
+      const d = await httpModels('https://api.groq.com/openai/v1/models', { Authorization: 'Bearer ' + keys.groq });
+      return (d.data || []).map((m) => m.id).filter(Boolean);
+    }
+    if (provider === 'anthropic' && keys.anthropic) {
+      const d = await httpModels('https://api.anthropic.com/v1/models', { 'x-api-key': keys.anthropic, 'anthropic-version': '2023-06-01' });
+      return (d.data || []).map((m) => m.id).filter(Boolean);
+    }
+    if (provider === 'gemini' && keys.gemini) {
+      const d = await httpModels('https://generativelanguage.googleapis.com/v1beta/models?key=' + encodeURIComponent(keys.gemini));
+      return (d.models || []).map((m) => String(m.name || '').replace(/^models\//, '')).filter(Boolean);
+    }
+  } catch {}
+  return null;
+}
+function refreshModels(userId) {
+  const keys = keysFor(userId);
+  for (const p of ['openrouter', 'groq', 'anthropic', 'gemini']) {
+    const c = modelCache[p];
+    if (c && Date.now() - c.at < MODEL_TTL) continue;
+    modelCache[p] = { at: Date.now(), list: (c && c.list) || [] };   // mark fresh now, so we fetch once per window
+    fetchProviderModels(p, keys).then((list) => { if (list && list.length) modelCache[p] = { at: Date.now(), list }; }).catch(() => {});
+  }
+}
+function mergedModels(userId) {
+  refreshModels(userId);
+  const out = {};
+  for (const p of Object.keys(PROVIDER_MODELS)) {
+    const live = (modelCache[p] && modelCache[p].list) || [];
+    out[p] = [...new Set([...PROVIDER_MODELS[p], ...live])];
+  }
+  return out;
+}
+
 function blankRole(email) {
   return {
     email, enabled: false, provider: 'openrouter', model: '', fallbacks: [], thinking: false, summarize: true,
@@ -707,7 +759,7 @@ function listRoles(userId) {
   return {
     hasKey: hasAnyProvider(userId), hasAny: hasAnyProvider(userId), providers: userProviders(userId),
     canCard: canRenderCard(), roles: Object.values(store.roles).map(publicRole), running, beat,
-    models: MODELS, providerModels: PROVIDER_MODELS, log: logs.slice(0, 80),
+    models: MODELS, providerModels: mergedModels(userId), log: logs.slice(0, 80),
   };
 }
 function getRole(email) { const r = store.roles[String(email).toLowerCase()]; return r ? publicRole(r) : publicRole(blankRole(email)); }

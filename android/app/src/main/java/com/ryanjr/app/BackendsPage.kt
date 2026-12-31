@@ -89,6 +89,22 @@ fun BackendsPage(back: () -> Unit) {
             }
         }
 
+        item { SectionTitle("Sync") }
+        item {
+            var syncing by remember { mutableStateOf(false) }
+            Button({
+                syncing = true
+                scope.launch {
+                    try { val r = Api.post("/api/sync/now"); toast(ctx, if (r.optBoolean("ok")) "Synced. ${r.optInt("total")} accounts" else r.optString("error").ifBlank { "Sync failed" }) }
+                    catch (e: ApiError) { toast(ctx, e.message ?: "Sync failed") }
+                    syncing = false
+                }
+            }, Modifier.fillMaxWidth(), enabled = !syncing) { Text(if (syncing) "Syncing…" else "Sync this backend now") }
+            Spacer(Modifier.height(6.dp))
+            Text("Pulls the latest shared accounts, mailboxes and settings from the cloud and merges them in. Do it whenever you want the servers to match.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(16.dp))
+        }
+
         item { SectionTitle("Add a backend") }
         item {
             OutlinedTextField(
