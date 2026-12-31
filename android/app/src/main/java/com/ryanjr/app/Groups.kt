@@ -994,6 +994,7 @@ private fun ChatPage(id: String, name: String, image: String, email: String, cho
                 } else {
                     var drag by remember { mutableFloatStateOf(0f) }
                     var menu by remember { mutableStateOf(false) }
+                    var retractAsk by remember { mutableStateOf(false) }
                     val shift by animateFloatAsState(drag, label = "swipe")
                     val hl = m.optLong("id") == focused
                     val bubble by animateColorAsState(if (hl) MaterialTheme.colorScheme.tertiaryContainer else if (mine) (if (dark) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.primary) else MaterialTheme.colorScheme.surfaceContainerHighest, label = "bubble")
@@ -1079,8 +1080,11 @@ private fun ChatPage(id: String, name: String, image: String, email: String, cho
                                     DropdownMenuItem(text = { Text("Reply") }, leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Reply, null) }, onClick = { menu = false; replyTo = m })
                                     if (m.optString("text").isNotBlank()) DropdownMenuItem(text = { Text("Copy") }, leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) }, onClick = { menu = false; (ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("message", m.optString("text"))); toast(ctx, "Copied") })
                                     if (isGroup && canModerate && !m.optBoolean("gone")) DropdownMenuItem(text = { Text(if (m.optBoolean("pinned")) "Unpin" else "Pin") }, leadingIcon = { Icon(Icons.Rounded.PushPin, null) }, onClick = { menu = false; act("/api/groups/pin", obj("id" to id, "messageId" to m.optLong("id"), "on" to !m.optBoolean("pinned"), "email" to email), "Done") })
-                                    if (isGroup && (mine || canModerate) && !m.optBoolean("gone")) DropdownMenuItem(text = { Text("Delete for everyone", color = MaterialTheme.colorScheme.error) }, leadingIcon = { Icon(Icons.Rounded.DeleteOutline, null, tint = MaterialTheme.colorScheme.error) }, onClick = { menu = false; act("/api/groups/retract", obj("id" to id, "messageId" to m.optLong("id"), "email" to email), "Deleted") })
+                                    if (isGroup && (mine || canModerate) && !m.optBoolean("gone")) DropdownMenuItem(text = { Text("Delete for everyone", color = MaterialTheme.colorScheme.error) }, leadingIcon = { Icon(Icons.Rounded.DeleteOutline, null, tint = MaterialTheme.colorScheme.error) }, onClick = { menu = false; retractAsk = true })
                                 }
+                                if (retractAsk) AlertDialog({ retractAsk = false }, title = { Text("Delete for everyone?") }, text = { Text("This message will be removed for everyone in the group. This cannot be undone.") },
+                                    confirmButton = { TextButton({ retractAsk = false; act("/api/groups/retract", obj("id" to id, "messageId" to m.optLong("id"), "email" to email), "Deleted") }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
+                                    dismissButton = { TextButton({ retractAsk = false }) { Text("Cancel") } })
                             }
                         }
                     }
@@ -1146,6 +1150,7 @@ private fun GroupDetails(id: String, name: String, image: String, email: String,
     val u = picked
     if (u != null) {
         val uid = u.optString("id"); val uname = u.optString("name").ifBlank { uid }; val urole = u.optInt("role")
+        var kickAsk by remember { mutableStateOf(false) }
         ModalBottomSheet({ picked = null }) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) { Avatar(u.optString("image"), uname, 48.dp); Spacer(Modifier.width(12.dp)); Text(uname, style = MaterialTheme.typography.titleMedium) }
@@ -1153,10 +1158,13 @@ private fun GroupDetails(id: String, name: String, image: String, email: String,
                 // only the owner can set or remove admins and remove members
                 if (canModerate && myRole == 1 && uid != ownUid) {
                     Seg(1, 3, { run("/api/groups/admin", obj("id" to id, "userIds" to uid, "on" to (urole <= 0), "email" to email), "Done") }) { Icon(Icons.Rounded.Shield, null); Spacer(Modifier.width(12.dp)); Text(if (urole > 0) "Remove as admin" else "Make admin") }
-                    Seg(2, 3, { run("/api/groups/kick", obj("id" to id, "userIds" to uid, "email" to email), "Removed") }) { Icon(Icons.Rounded.PersonRemove, null, tint = MaterialTheme.colorScheme.error); Spacer(Modifier.width(12.dp)); Text("Remove from group", color = MaterialTheme.colorScheme.error) }
+                    Seg(2, 3, { kickAsk = true }) { Icon(Icons.Rounded.PersonRemove, null, tint = MaterialTheme.colorScheme.error); Spacer(Modifier.width(12.dp)); Text("Remove from group", color = MaterialTheme.colorScheme.error) }
                 }
             }
         }
+        if (kickAsk) AlertDialog({ kickAsk = false }, title = { Text("Remove from group?") }, text = { Text("$uname will be removed from this group.") },
+            confirmButton = { TextButton({ kickAsk = false; run("/api/groups/kick", obj("id" to id, "userIds" to uid, "email" to email), "Removed") }) { Text("Remove", color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { TextButton({ kickAsk = false }) { Text("Cancel") } })
     }
     if (leaveAsk) AlertDialog({ leaveAsk = false }, title = { Text("Leave this group?") }, text = { Text("You will stop getting its messages. You can join again later.") },
         confirmButton = { TextButton({ leaveAsk = false; scope.launch { try { Api.post("/api/groups/quit", obj("id" to id, "email" to email)); toast(ctx, "Left the group"); close() } catch (e: ApiError) { toast(ctx, e.message ?: "Mobi refused that") } } }) { Text("Leave", color = MaterialTheme.colorScheme.error) } },

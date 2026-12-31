@@ -61,7 +61,7 @@ fun AgentsPage(back: () -> Unit) {
             Seg(k, shown.size, { editing = em to nm }) {
                 Avatar(a.optString("image"), nm, 40.dp); Spacer(Modifier.width(12.dp))
                 TitleSub(nm, roleSummary(r))
-                if (on) Box(Modifier.size(10.dp)) { androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) { drawCircle(androidx.compose.ui.graphics.Color(0xFF32B37A)) } }
+                if (on) { val dot = MaterialTheme.colorScheme.primary; Box(Modifier.size(10.dp)) { androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) { drawCircle(dot) } } }
                 Spacer(Modifier.width(6.dp))
                 Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -437,10 +437,15 @@ private fun RoleEditor(email: String, name: String, agentData: JSONObject?, hasK
         item { SwitchRow(0, 1, "Auto-summarize long chats", summarize) { summarize = it } }
         item { Text("It remembers each chat and who it is talking to. When a chat gets long, it quietly keeps a short summary so it does not forget. The summary is never shown in the chat.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp, top = 2.dp)) }
         item {
-            OutlinedButton({ scope.launch {
-                try { Api.post("/api/agent/role", obj("email" to email, "clearMemory" to true)); toast(ctx, "Chat memory cleared") }
-                catch (e: ApiError) { toast(ctx, e.message ?: "Could not clear") }
-            } }, Modifier.fillMaxWidth().padding(top = 8.dp), enabled = !busy) { Text("Clear chat memory") }
+            var askClear by remember { mutableStateOf(false) }
+            OutlinedButton({ askClear = true }, Modifier.fillMaxWidth().padding(top = 8.dp), enabled = !busy) { Text("Clear chat memory") }
+            if (askClear) Confirm("Clear all remembered chat memory for this role? This cannot be undone.", {
+                askClear = false
+                scope.launch {
+                    try { Api.post("/api/agent/role", obj("email" to email, "clearMemory" to true)); toast(ctx, "Chat memory cleared") }
+                    catch (e: ApiError) { toast(ctx, e.message ?: "Could not clear") }
+                }
+            }, { askClear = false })
         }
         item {
             Button({ doSave(true) }, Modifier.fillMaxWidth().padding(top = 16.dp), enabled = !busy) { Text("Save role") }

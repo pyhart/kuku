@@ -950,7 +950,7 @@ fun GrabberPage(back: () -> Unit) {
             val live = d?.optBoolean("running") == true
             Seg(0, 2) {
                 TitleSub("Grabber", if (!enabled) "Off" else if (live) "Running on the server" else "Starting")
-                Switch(enabled, { on -> if (on && chosen.isEmpty()) Unit else save(on, old, chosen, noW) })
+                Switch(enabled, { on -> if (on && chosen.isEmpty()) toast(ctx, "Pick at least one account to grab with first") else save(on, old, chosen, noW) })
             }
         }
         item {

@@ -155,7 +155,7 @@ fun ProfileScreen(id: String, name: String, back: () -> Unit, openList: (String)
     Screen(i?.optString("name")?.ifBlank { name } ?: name, back, actions = {
         IconButton({
             scope.launch {
-                try { fav = Api.post("/api/favorites", obj("id" to id, "name" to me.optString("name"), "image" to (i?.optString("image") ?: ""))).optBoolean("on") } catch (_: ApiError) {}
+                try { fav = Api.post("/api/favorites", obj("id" to id, "name" to me.optString("name"), "image" to (i?.optString("image") ?: ""))).optBoolean("on") } catch (e: ApiError) { toast(ctx, e.message ?: "Could not update favourite") }
             }
         }) { Icon(if (fav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, "Favourite", tint = if (fav) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface) }
         var more by remember { mutableStateOf(false) }
@@ -268,6 +268,7 @@ fun FavsScreen(back: () -> Unit, open: (String, String) -> Unit) {
     LaunchedEffect(Unit) { try { items = Api.get("/api/favorites").arr("items") } catch (_: ApiError) {}; done = true }
     val run = rememberRunner()
     Screen("Favourites", back) {
+        if (items.isEmpty()) item { Text(if (done) "No favourites yet." else "Loading…", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)) }
         items(items.size) { i -> val u = items[i]; PersonRow(i, items.size, u, { open(u.optString("id"), u.optString("name")) }, run) }
     }
 }
