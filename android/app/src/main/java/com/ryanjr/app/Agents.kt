@@ -409,7 +409,7 @@ private fun RoleEditor(email: String, name: String, agentData: JSONObject?, hasK
                 val suggList = (agentData?.optJSONObject("providerModels")?.optJSONArray(provider)).let { a -> if (a == null) emptyList() else (0 until a.length()).map { a.optString(it) } }
                 ExposedDropdownMenuBox(modelMenu, { modelMenu = it }) {
                     OutlinedTextField(model, { model = it.trim() }, Modifier.menuAnchor().fillMaxWidth(), singleLine = true, label = { Text("Main model") }, placeholder = { Text("Pick or type a model id") }, trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(modelMenu) })
-                    val sugg = suggList.filter { model.isBlank() || it.contains(model, true) }
+                    val sugg = suggList.filter { model.isBlank() || it.contains(model, true) }.ifEmpty { suggList }
                     if (sugg.isNotEmpty()) ExposedDropdownMenu(modelMenu, { modelMenu = false }) {
                         sugg.forEach { m -> DropdownMenuItem({ Text(m, maxLines = 1) }, { model = m; modelMenu = false }) }
                     }
