@@ -628,6 +628,10 @@ const server = http.createServer(async (req, res) => {
       const o = req.headers.origin;
       if (o && new URL(o).host !== req.headers.host) return json(res, 403, { error: 'Cross-site request blocked.' });
     }
+    // Public probe: lets the app list and health-check saved backends by device name, before sign-in.
+    if (url.pathname === '/api/whoami' && req.method === 'GET') {
+      return json(res, 200, { app: 'liwoo', host: os.hostname(), name: (process.env.LIWOO_NAME || os.hostname()) });
+    }
     if (url.pathname === '/api/auth/state' && req.method === 'GET') {
       await auth.ensureLoaded();
       const me = auth.who(req);

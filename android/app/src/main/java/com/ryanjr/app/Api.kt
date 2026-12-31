@@ -65,7 +65,7 @@ object Api {
     }
 
     fun changeBase(v: String) {
-        base = v.trim().trimEnd('/').let { if (it.startsWith("http")) it else "https://$it" }
+        base = normBase(v)
         prefs.edit().putString("base", base).apply()
     }
 
@@ -130,6 +130,16 @@ fun JSONObject.strs(k: String): List<String> {
     return (0 until a.length()).map { a.optString(it) }
 }
 fun obj(vararg p: Pair<String, Any?>): JSONObject { val o = JSONObject(); p.forEach { o.put(it.first, it.second) }; return o }
+
+/** Normalise a backend address. Adds a scheme if missing: http for a bare IP or localhost (a LAN box),
+ *  https otherwise (a domain). An address that already has http(s):// is kept as typed. */
+fun normBase(v: String): String {
+    val s = v.trim().trimEnd('/')
+    if (s.startsWith("http://") || s.startsWith("https://")) return s
+    val host = s.substringBefore('/').substringBefore(':')
+    val local = host == "localhost" || host.endsWith(".local") || Regex("^\\d{1,3}(\\.\\d{1,3}){3}$").matches(host)
+    return (if (local) "http://" else "https://") + s
+}
 fun fmt(n: Number): String = java.text.NumberFormat.getIntegerInstance().format(n)
 
 /** The signed-in Mobi profile. Kept on this phone so the name and picture still show when the server is

@@ -15,6 +15,8 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -66,7 +68,7 @@ fun Root() {
     PostNav.go = { p -> PostNav.cur = p; nav.navigate("post") }
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route ?: "dashboard"
-    LaunchedEffect(Unit) { Prefs.sync(); Me.refresh() }
+    LaunchedEffect(Unit) { if (Backends.list().isNotEmpty()) Backends.ensureReachable(); Prefs.sync(); Me.refresh() }
     LaunchedEffect(Unit) { Access.refresh() }
     val visibleTabs = tabs.filter { when (it.route) { "dashboard" -> Access.can("views") || Access.can("likes"); "feed" -> Access.can("moments"); "accounts" -> Access.can("accounts"); else -> true } }
     // A tab the admin switched off is never shown; if you are standing on one, move to the first tab you may use.
@@ -148,10 +150,18 @@ fun Login() {
     var pass by remember { mutableStateOf("") }
     var err by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    val saved = remember { Backends.list() }
+    LaunchedEffect(Unit) { if (saved.isNotEmpty() && Backends.ensureReachable()) server = Api.base }
     Column(Modifier.fillMaxSize().systemBarsPadding().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
         Image(painterResource(R.drawable.liwoo_logo), "LIWOO", Modifier.height(150.dp))
         Spacer(Modifier.height(16.dp))
         OutlinedTextField(server, { server = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Server") })
+        if (saved.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                saved.forEach { b -> AssistChip({ server = b.optString("url") }, { Text(b.optString("name").ifBlank { b.optString("url") }, maxLines = 1) }) }
+            }
+        }
         Spacer(Modifier.height(8.dp))
         OutlinedTextField(id, { id = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("User ID") })
         Spacer(Modifier.height(8.dp))
@@ -163,7 +173,7 @@ fun Login() {
         Spacer(Modifier.height(16.dp))
         Button({
             busy = true; err = ""
-            scope.launch { try { Api.changeBase(server); Api.login(id, pass) } catch (e: ApiError) { err = e.message ?: "Failed" }; busy = false }
+            scope.launch { try { Api.changeBase(server); Api.login(id, pass); val n = Backends.probe(Api.base); if (n != null) Backends.add(Api.base, n) } catch (e: ApiError) { err = e.message ?: "Failed" }; busy = false }
         }, Modifier.fillMaxWidth(), enabled = !busy && id.isNotBlank() && pass.isNotBlank()) { Text("Sign in") }
     }
 }

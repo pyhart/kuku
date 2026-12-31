@@ -67,6 +67,7 @@ private val menu = listOf(
     Triple("gmail", "Gmail for new accounts", Icons.Rounded.AlternateEmail),
     Triple("proxies", "Proxies", Icons.Rounded.VpnLock),
     Triple("workers", "Export and import", Icons.Rounded.SwapVert),
+    Triple("backends", "Backends", Icons.Rounded.Dns),
     Triple("look", "Appearance", Icons.Rounded.ColorLens),
     Triple("notify", "Notifications", Icons.Rounded.Notifications),
     Triple("storylang", "Story language", Icons.Rounded.Language),
@@ -84,7 +85,7 @@ private val menu = listOf(
 private val menuGroups = listOf(
     "Tools" to listOf("grabber", "follow", "agents", "procs"),
     "Accounts" to listOf("newacct", "kuku", "gmail", "proxies", "workers"),
-    "App" to listOf("look", "notify", "storylang", "bonus", "speed", "update"),
+    "App" to listOf("backends", "look", "notify", "storylang", "bonus", "speed", "update"),
     "Access" to listOf("license", "backup", "login", "users", "logs"),
 )
 
@@ -116,6 +117,7 @@ fun SettingsPage(id: String, back: () -> Unit) {
         "procs" -> ProcessesPage(back)
         "speed" -> SpeedPage(back)
         "grabber" -> GrabberPage(back)
+        "backends" -> BackendsPage(back)
         "follow" -> FollowSettingsPage(back)
         "agents" -> AgentsPage(back)
         "proxies" -> ProxiesPage(back)
