@@ -887,13 +887,13 @@ function renderState(s) {
 
   renderWorkers(s);
 
-  if (s.running) document.title = `${pct}% · KUKU`;
+  if (s.running) document.title = `${pct}% · LIWOO`;
   if (wasRunning && !s.running) {
-    document.title = 'KUKU';
+    document.title = 'LIWOO';
     const msg = s.fail ? `Finished: ${fmt(s.ok)} delivered, ${fmt(s.fail)} failed` : `Finished: all ${fmt(s.ok)} views delivered`;
     toast(msg, 5000);
     if (settings.notify && 'Notification' in window && Notification.permission === 'granted' && document.hidden) {
-      new Notification('KUKU', { body: msg, icon: '/assets/logo-192.png' });
+      new Notification('LIWOO', { body: msg, icon: '/assets/logo-192.png' });
     }
     if (selectedNovel?.id) refreshNovelDetail(selectedNovel.id);
     loadHistory();
