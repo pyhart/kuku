@@ -492,7 +492,7 @@ private fun ChatsHome(
     val running = job?.optBoolean("running") == true
     val acct = email.ifBlank { who?.optString("email") ?: "" }
 
-    Screen("Chats", back, profile = false, actions = {
+    Screen("Chats", back, profile = false, onRefresh = { load() }, actions = {
         IconButton({ setTab("mentions"); q = "" }) { Icon(Icons.Rounded.AlternateEmail, "Mentions", tint = if (tab == "mentions") MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Unspecified) }
         IconButton({ cfg = true }) { Icon(Icons.Rounded.MoreVert, "Chat settings") }
         IconButton(onSwitch) { Avatar(who?.optString("image"), (who?.optString("nickname") ?: "").ifBlank { who?.optString("email") ?: "?" }, 32.dp) }
@@ -979,6 +979,11 @@ private fun ChatPage(id: String, name: String, image: String, email: String, cho
     ) { pad ->
         if (loading && data == null) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = pad.calculateTopPadding()))
         LazyColumn(Modifier.fillMaxSize().padding(top = pad.calculateTopPadding()), state = list, contentPadding = PaddingValues(12.dp, 12.dp, 12.dp, 12.dp + pad.calculateBottomPadding()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (msgs.isEmpty() && !(loading && data == null)) item {
+                Box(Modifier.fillParentMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(if (q.isNotBlank()) "No messages match." else "No messages yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
             items(msgs.size, key = { val mi = msgs[it].optString("id"); if (mi.isNotBlank()) mi else "row_$it" }) { k ->
                 val m = msgs[k]
                 val type = m.optInt("type")

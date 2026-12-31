@@ -42,7 +42,7 @@ fun AgentsPage(back: () -> Unit) {
     val ed = editing
     if (ed != null) { RoleEditor(ed.first, ed.second, data, hasKey, canCard) { editing = null; scope.launch { load() } }; return }
 
-    Screen("AI accounts", back) {
+    Screen("AI accounts", back, onRefresh = { load() }) {
         if (!hasKey) item {
             Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Rounded.Info, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant); Spacer(Modifier.width(8.dp))

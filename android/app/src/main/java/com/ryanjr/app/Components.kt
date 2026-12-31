@@ -29,7 +29,9 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -114,12 +116,15 @@ fun Screen(
     onBack: (() -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
     profile: Boolean = true,
+    onRefresh: (suspend () -> Unit)? = null,
     content: LazyListScope.() -> Unit,
 ) {
     val openProfile = LocalOpenProfile.current
     val inset = LocalBottomInset.current
     val glass = MaterialTheme.colorScheme.background.copy(alpha = 0.84f)
     val listState = rememberLazyListState()
+    val refreshScope = rememberCoroutineScope()
+    var refreshing by remember { mutableStateOf(false) }
     val scrolled by remember { derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 4 } }
     val lineAlpha = if (scrolled) 1f else 0f   // static: the divider is just there, no fade
     Scaffold(
@@ -139,12 +144,21 @@ fun Screen(
         },
     ) { pad ->
         Box(Modifier.fillMaxSize()) {
-            LazyColumn(
-                Modifier.fillMaxSize(), state = listState,
-                contentPadding = PaddingValues(16.dp, pad.calculateTopPadding() + 8.dp, 16.dp, 24.dp + inset),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-                content = content,
-            )
+            val col: @Composable () -> Unit = {
+                LazyColumn(
+                    Modifier.fillMaxSize(), state = listState,
+                    contentPadding = PaddingValues(16.dp, pad.calculateTopPadding() + 8.dp, 16.dp, 24.dp + inset),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    content = content,
+                )
+            }
+            if (onRefresh != null) {
+                PullToRefreshBox(
+                    isRefreshing = refreshing,
+                    onRefresh = { refreshScope.launch { refreshing = true; try { onRefresh() } finally { refreshing = false } } },
+                    modifier = Modifier.fillMaxSize(),
+                ) { col() }
+            } else col()
             Box(Modifier.fillMaxWidth().padding(top = pad.calculateTopPadding()).height(0.6.dp).graphicsLayer { alpha = lineAlpha }.background(MaterialTheme.colorScheme.outlineVariant))
         }
     }
