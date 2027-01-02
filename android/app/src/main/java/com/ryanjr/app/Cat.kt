@@ -1,8 +1,8 @@
 package com.ryanjr.app
 
 import androidx.compose.animation.core.*
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -12,38 +12,34 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/** Minimal running indicator: a small monochrome pill with three dots that pulse in sequence
- *  (typing-style, fitting a messaging app) and how many jobs are live. Replaces the old cat. */
+/** Running indicator: the cat sticker gently bobs while jobs run, with how many are live.
+ *  The artwork is res/drawable/loader_cat.png (lifted from the sticker sheet). */
 @Composable
 fun CatLoader(count: Int) {
+    val t = rememberInfiniteTransition(label = "cat")
+    val bob by t.animateFloat(-1f, 1f, infiniteRepeatable(tween(900, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "bob")
+    val breathe by t.animateFloat(0.97f, 1.03f, infiniteRepeatable(tween(1400, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "breathe")
     Surface(
         shape = RoundedCornerShape(50),
         color = MaterialTheme.colorScheme.surfaceVariant,
         contentColor = MaterialTheme.colorScheme.onSurface,
-        shadowElevation = 2.dp,
+        shadowElevation = 3.dp,
     ) {
         Row(
-            Modifier.padding(start = 13.dp, end = 15.dp, top = 9.dp, bottom = 9.dp),
+            Modifier.padding(start = 6.dp, end = 15.dp, top = 5.dp, bottom = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(9.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            val t = rememberInfiniteTransition(label = "dots")
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                for (i in 0..2) {
-                    val a by t.animateFloat(
-                        initialValue = 0.3f, targetValue = 0.3f,
-                        animationSpec = infiniteRepeatable(
-                            keyframes { durationMillis = 1050; 0.3f at 0; 1f at (180 + i * 180); 0.3f at (420 + i * 180) },
-                        ), label = "dot$i",
-                    )
-                    Box(Modifier.size(6.dp).graphicsLayer { alpha = a; scaleX = 0.7f + a * 0.3f; scaleY = 0.7f + a * 0.3f }) {
-                        Surface(Modifier.matchParentSize(), shape = CircleShape, color = MaterialTheme.colorScheme.onSurface) {}
-                    }
-                }
-            }
+            Image(
+                painterResource(R.drawable.loader_cat), contentDescription = null,
+                modifier = Modifier.size(38.dp).graphicsLayer {
+                    translationY = bob * 2.2.dp.toPx(); scaleX = breathe; scaleY = breathe
+                },
+            )
             Text(if (count > 1) "$count running" else "Running", fontSize = 12.sp, maxLines = 1)
         }
     }

@@ -39,19 +39,19 @@ private fun Color.luminanceValue(): Float = 0.2126f * red + 0.7152f * green + 0.
 
 private fun lightScheme(p: Palette): ColorScheme {
     val a = p.light
-    val tint = { c: Color -> lerp(c, a, 0.035f) }
-    val pc = lerp(a, White, 0.86f)
-    val sc = lerp(a, White, 0.91f)
-    val tc = lerp(Color(0xFFE0894F), White, 0.8f)
+    val tint = { c: Color -> lerp(c, a, 0.05f) }
+    val pc = lerp(a, White, 0.74f)
+    val sc = lerp(a, White, 0.84f)
+    val tc = lerp(Color(0xFFE0894F), White, 0.74f)
     return lightColorScheme(
-        primary = a, onPrimary = onColor(a), primaryContainer = pc, onPrimaryContainer = lerp(a, Black, 0.7f),
-        secondary = Color(0xFF5E5A60), onSecondary = White, secondaryContainer = sc, onSecondaryContainer = lerp(a, Black, 0.72f),
+        primary = a, onPrimary = onColor(a), primaryContainer = pc, onPrimaryContainer = lerp(a, Black, 0.72f),
+        secondary = Color(0xFF514D57), onSecondary = White, secondaryContainer = sc, onSecondaryContainer = lerp(a, Black, 0.74f),
         tertiary = Color(0xFFB4532A), onTertiary = White, tertiaryContainer = tc, onTertiaryContainer = Color(0xFF3F1606),
-        background = tint(Color(0xFFF6F5F7)), onBackground = Color(0xFF1B1719),
-        surface = tint(Color(0xFFF6F5F7)), onSurface = Color(0xFF1B1719), surfaceVariant = tint(Color(0xFFEDEBEE)), onSurfaceVariant = Color(0xFF55505A),
-        surfaceContainerLowest = White, surfaceContainerLow = tint(Color(0xFFFFFFFF)), surfaceContainer = tint(Color(0xFFFBFAFB)),
-        surfaceContainerHigh = tint(Color(0xFFF2F0F3)), surfaceContainerHighest = tint(Color(0xFFEAE7EB)),
-        outline = Color(0xFF857F89), outlineVariant = Color(0xFFDDD8DF), error = Color(0xFFC62828), onError = White,
+        background = tint(Color(0xFFEFEDF1)), onBackground = Color(0xFF151217),
+        surface = tint(Color(0xFFEFEDF1)), onSurface = Color(0xFF151217), surfaceVariant = tint(Color(0xFFDED9E4)), onSurfaceVariant = Color(0xFF403A47),
+        surfaceContainerLowest = White, surfaceContainerLow = White, surfaceContainer = tint(Color(0xFFF8F6FA)),
+        surfaceContainerHigh = tint(Color(0xFFEFECF3)), surfaceContainerHighest = tint(Color(0xFFE6E1EA)),
+        outline = Color(0xFF6F6976), outlineVariant = Color(0xFFC6BFD0), error = Color(0xFFC62828), onError = White,
     )
 }
 
