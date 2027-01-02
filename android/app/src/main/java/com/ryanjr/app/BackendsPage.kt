@@ -41,6 +41,11 @@ fun BackendsPage(back: () -> Unit) {
     var active by remember { mutableStateOf(Api.base) }
     var addUrl by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    // Peer sync key (admin) state: declared here in the composable body, not inside the LazyListScope below.
+    var syncKey by remember { mutableStateOf("") }
+    var keySet by remember { mutableStateOf(false) }
+    var keyBusy by remember { mutableStateOf(false) }
+    LaunchedEffect(active) { if (Access.admin) try { keySet = Api.get("/api/agent/synckey").optBoolean("set") } catch (_: ApiError) {} }
     // url -> device name (online), "" (offline), or "?" (still checking)
     val status = remember { mutableStateMapOf<String, String>() }
 
@@ -108,11 +113,7 @@ fun BackendsPage(back: () -> Unit) {
 
         // Admin: a shared sync key lets this backend pull another backend's agents/roles directly, even with no license.
         if (Access.admin) {
-            var syncKey by remember { mutableStateOf("") }
-            var keySet by remember { mutableStateOf(false) }
-            var keyBusy by remember { mutableStateOf(false) }
-            // The backend never sends the key back, only whether one is set. Leave blank to keep the current key.
-            LaunchedEffect(Unit) { try { keySet = Api.get("/api/agent/synckey").optBoolean("set") } catch (_: ApiError) {} }
+            // The backend never sends the key back, only whether one is set (loaded in the body above).
             item { SectionTitle("Peer sync key") }
             item {
                 OutlinedTextField(

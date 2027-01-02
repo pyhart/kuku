@@ -96,6 +96,11 @@ fun UpdatePage(back: () -> Unit) {
     var state by remember { mutableStateOf("") }
     var latest by remember { mutableStateOf<JSONObject?>(null) }
     var pct by remember { mutableIntStateOf(-1) }
+    // Backend (admin) section state: declared here in the composable body, not inside the LazyListScope below.
+    var ver by remember { mutableStateOf<JSONObject?>(null) }
+    var bstate by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var checking by remember { mutableStateOf(false) }
     val mine = Updater.installedCode(ctx)
     Screen("Update", back) {
         item { Seg(0, 2) { TitleSub("This build"); Text("$mine", style = MaterialTheme.typography.titleMedium) } }
@@ -120,10 +125,6 @@ fun UpdatePage(back: () -> Unit) {
         // GitHub and restart it. A backend bundled inside the app reports that it updates with the app.
         if (Access.admin) {
             // On demand only: nothing is fetched until you tap Check, so it never polls in the background.
-            var ver by remember { mutableStateOf<JSONObject?>(null) }
-            var bstate by remember { mutableStateOf("") }
-            var busy by remember { mutableStateOf(false) }
-            var checking by remember { mutableStateOf(false) }
             item { Spacer(Modifier.height(20.dp)); SectionTitle("Backend") }
             item {
                 Seg(0, 2) {
