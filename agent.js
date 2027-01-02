@@ -6,6 +6,8 @@ const path = require('path');
 const mt = require('./mt');
 const groups = require('./groups');
 const crypto = require('crypto');
+const cp = require('child_process');
+const os = require('os');
 
 const FILE = path.join(__dirname, '.agents.json');
 const enc = encodeURIComponent;
@@ -514,6 +516,7 @@ const ACTIONS = {
   ai: 'ask the brain and keep the answer. args: prompt, into (a name to store it under, e.g. "reply")',
   ai_gate: 'ask the brain a yes/no; if the answer is no, stop this rule. arg: prompt',
   count: 'add one to a running number for this role and keep it. arg: into (e.g. "n")',
+  run_script: 'run a small script on the server and keep its output. args: script (the shell/Node code; the event fields are in the MOBI_* env vars and as JSON at $MOBI_ARGS_FILE), into (name to store the output under, e.g. "out"). Its printed output becomes {{out}}.',
   stop: 'stop this rule now',
 };
 const catalogueText = () =>
@@ -523,6 +526,35 @@ const catalogueText = () =>
 
 function interpolate(s, vars) {
   return String(s == null ? '' : s).replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (_, k) => (vars[k] !== undefined && vars[k] !== null ? String(vars[k]) : ''));
+}
+
+// Run a small script the operator wrote, the way Mika runs plugin scripts: through the system shell,
+// with the event fields handed in as MOBI_* env vars and a JSON file at $MOBI_ARGS_FILE. Output is
+// captured and capped, and the process is killed on timeout so one script can never hang a role.
+function runScript(code, vars, timeoutMs = 15000) {
+  return new Promise((resolve) => {
+    code = String(code || '').trim();
+    if (!code) return resolve('');
+    let argsFile = '';
+    try {
+      argsFile = path.join(os.tmpdir(), 'liwoo_args_' + Date.now() + '_' + Math.random().toString(36).slice(2) + '.json');
+      fs.writeFileSync(argsFile, JSON.stringify(vars || {}));
+    } catch { argsFile = ''; }
+    const env = { ...process.env };
+    if (argsFile) env.MOBI_ARGS_FILE = argsFile;
+    for (const [k, v] of Object.entries(vars || {})) if (/^[a-zA-Z0-9_]+$/.test(k)) env['MOBI_' + k.toUpperCase()] = String(v == null ? '' : v).slice(0, 4000);
+    const CAP = 100000;
+    let out = '', err = '', done = false;
+    const finish = (s) => { if (done) return; done = true; try { if (argsFile) fs.unlinkSync(argsFile); } catch {} resolve(String(s).slice(0, CAP).trim()); };
+    let child;
+    try { child = cp.spawn(code, { shell: true, env, windowsHide: true }); }
+    catch (e) { return finish('script error: ' + e.message); }
+    const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch {} finish((out || err || '') + '\n[script timed out]'); }, timeoutMs);
+    child.stdout.on('data', (d) => { if (out.length < CAP) out += d.toString(); });
+    child.stderr.on('data', (d) => { if (err.length < CAP) err += d.toString(); });
+    child.on('error', (e) => { clearTimeout(timer); finish('script error: ' + e.message); });
+    child.on('close', () => { clearTimeout(timer); finish(out.trim() || err.trim()); });
+  });
 }
 
 async function runSteps(a, role, steps, vars) {
@@ -537,6 +569,7 @@ async function runSteps(a, role, steps, vars) {
       else if (act === 'count') { const k = step.into || 'n'; role._counters = role._counters || {}; role._counters[k] = (role._counters[k] || 0) + 1; vars[k] = role._counters[k]; }
       else if (act === 'ai') { vars[step.into || 'reply'] = await ask(role, interpolate(step.prompt, vars)); }
       else if (act === 'ai_gate') { const yn = (await ask(role, interpolate(step.prompt, vars) + '\n\nAnswer only yes or no.')).toLowerCase(); if (!yn.startsWith('y')) { log(role.email, 'gate stopped the rule'); return; } }
+      else if (act === 'run_script') { vars[step.into || 'out'] = await runScript(interpolate(step.script, vars), vars); log(role.email, 'ran a script'); }
       await sleep(600);
     } catch (e) { log(role.email, act + ': ' + e.message); }
   }

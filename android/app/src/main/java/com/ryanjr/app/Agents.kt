@@ -86,6 +86,7 @@ private fun stepLabel(s: JSONObject?): String {
         "ai" -> "ask the brain (" + s.optString("into").ifBlank { "reply" } + ")"
         "ai_gate" -> "only continue if the brain says yes"
         "count" -> "add to a counter"
+        "run_script" -> "run a script (" + s.optString("into").ifBlank { "out" } + ")"
         "stop" -> "stop"
         else -> s.optString("action")
     }
@@ -383,7 +384,7 @@ private fun RoleEditor(email: String, name: String, agentData: JSONObject?, hasK
             }
         } else {
             item { SectionTitle("Describe the task") }
-            item { Text("Write what it should do in plain words. The brain builds the steps once; after that it runs on its own and only uses the brain where a step needs it.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp, bottom = 4.dp)) }
+            item { Text("Write what it should do in plain words. The brain builds the steps once; after that it runs on its own and only uses the brain where a step needs it. It can also run a small script as a step (the event fields arrive as MOBI_* env vars and as JSON at \$MOBI_ARGS_FILE), so you can fully customise what it does.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp, bottom = 4.dp)) }
             item { OutlinedTextField(taskPrompt, { taskPrompt = it }, Modifier.fillMaxWidth(), label = { Text("For example: when someone follows me, follow back, and when they message me, reply kindly only about my shop") }, minLines = 3) }
             item {
                 Button({
