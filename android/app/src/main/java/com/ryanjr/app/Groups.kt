@@ -150,6 +150,17 @@ private fun unionChat(a: JSONObject, b: JSONObject): JSONObject {
 private object Local {
     fun get(key: String): JSONObject? = try { JSONObject(Api.prefs.getString("c_$key", null) ?: "") } catch (_: Exception) { null }
     fun put(key: String, v: JSONObject) { Api.prefs.edit().putString("c_$key", v.toString()).apply() }
+    // Save a chat but keep only its most recent [max] messages on disk, so a long conversation's cache
+    // can't keep growing. Messages arrive oldest-first, so the tail is the newest.
+    fun putChat(key: String, v: JSONObject, max: Int = 300) {
+        val msgs = v.optJSONArray("messages")
+        if (msgs != null && msgs.length() > max) {
+            val trimmed = JSONArray()
+            for (i in msgs.length() - max until msgs.length()) trimmed.put(msgs.get(i))
+            v.put("messages", trimmed)
+        }
+        put(key, v)
+    }
     fun everything(): JSONObject {
         val o = JSONObject()
         Api.prefs.all.forEach { (k, v) -> if ((k.startsWith("c_chat_") || k.startsWith("c_groups_") || k.startsWith("c_convs_")) && v is String) o.put(k, v) }
@@ -577,7 +588,7 @@ private fun ChatsHome(
             if (dms.isEmpty()) item { Text("No private chats yet.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)) }
             items(dms.size, key = { "d_" + dms[it].optString("id") }) { k ->
                 val c = dms[k]
-                val dmName = c.optString("name").ifBlank { c.optString("sub").ifBlank { when { c.optString("id").startsWith("nf_") -> "New followers"; c.optString("id").startsWith("csm_") || c.optString("id").startsWith("lsm_") -> "Notices"; else -> c.optString("id") } } }
+                val dmName = c.optString("name").ifBlank { c.optString("sub").ifBlank { when { c.optString("id").startsWith("nf_") -> "New followers"; c.optString("id").startsWith("csm_") || c.optString("id").startsWith("lsm_") -> "Notices"; else -> "Chat" } } }
                 val cid = c.optString("id")
                 Box {
                     Seg(k, dms.size, { open(cid, dmName, c.optString("image")) }, Modifier.animateItem(), onLongClick = { rowMenu = cid }) {
@@ -599,7 +610,7 @@ private fun ChatsHome(
                 Box {
                     Seg(k, shown.size, { open(gid, g.optString("name"), g.optString("image")) }, Modifier.animateItem(), onLongClick = { rowMenu = gid }) {
                         Avatar(g.optString("image"), g.optString("name"), 40.dp); Spacer(Modifier.width(12.dp))
-                        TitleSub(g.optString("name").ifBlank { gid })
+                        TitleSub(g.optString("name").ifBlank { "Group" })
                         if (gid in ChatPrefs.muted) Icon(Icons.Rounded.NotificationsOff, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         if (gid in ChatPrefs.pinned) Icon(Icons.Rounded.PushPin, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
                         UnreadPill(unread[gid] ?: 0, gid in ChatPrefs.muted)
@@ -667,7 +678,7 @@ private fun ChatsHome(
                         Seg(k, shownRank.size) {
                             Text("#${g.optInt("rank")}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, modifier = Modifier.width(40.dp))
                             Avatar(g.optString("image"), g.optString("name"), 40.dp); Spacer(Modifier.width(12.dp))
-                            TitleSub(g.optString("name").ifBlank { g.optString("id") }, "${g.optInt("members")} members" + if (g.optBoolean("full")) " · full" else "")
+                            TitleSub(g.optString("name").ifBlank { "Group" }, "${g.optInt("members")} members" + if (g.optBoolean("full")) " · full" else "")
                             FilledTonalButton({ join(listOf(g.optString("id")), listOf(acct)) }, enabled = !running && !g.optBoolean("full"), contentPadding = PaddingValues(horizontal = 14.dp)) { Text("Join") }
                         }
                     }
@@ -723,7 +734,7 @@ private fun ChatPage(id: String, name: String, image: String, email: String, cho
         try {
             val d = Api.get("/api/groups/chat?id=" + enc(id) + if (email.isNotBlank()) "&email=" + enc(email) else "")
             val merged = mergeChat(data, d)
-            if (merged.optJSONArray("messages")?.toString() != data?.optJSONArray("messages")?.toString()) { data = merged; Local.put(key, merged) }
+            if (merged.optJSONArray("messages")?.toString() != data?.optJSONArray("messages")?.toString()) { data = merged; Local.putChat(key, merged) }
         } catch (_: ApiError) {}
     }
     // Quiet loading only while the switch is on (or once, when nothing is saved yet). Each account keeps its own saved copy.

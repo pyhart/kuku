@@ -21,7 +21,16 @@ import java.util.concurrent.TimeUnit
 
 class ApiError(message: String, val status: Int = 0) : Exception(message)
 
-class App : Application() {
+class App : Application(), coil.ImageLoaderFactory {
+    // Cap the image cache so avatars and pictures can't keep growing the app's storage forever:
+    // at most ~48 MB on disk and ~15% of RAM, with the oldest images dropped first.
+    override fun newImageLoader(): coil.ImageLoader =
+        coil.ImageLoader.Builder(this)
+            .crossfade(true)
+            .memoryCache { coil.memory.MemoryCache.Builder(this).maxSizePercent(0.15).build() }
+            .diskCache { coil.disk.DiskCache.Builder().directory(cacheDir.resolve("image_cache")).maxSizeBytes(48L * 1024 * 1024).build() }
+            .build()
+
     override fun onCreate() {
         super.onCreate()
         Api.init(this)

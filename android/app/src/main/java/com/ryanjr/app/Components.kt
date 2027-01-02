@@ -26,6 +26,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.*
@@ -167,6 +168,21 @@ fun Screen(
 @Composable
 fun SectionTitle(text: String) {
     Text(text, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 8.dp))
+}
+
+/** A small tappable (i) that opens a popup with the details, instead of printing a long description on the page. */
+@Composable
+fun InfoEye(text: String, title: String = "Details") {
+    var open by remember { mutableStateOf(false) }
+    IconButton({ open = true }, Modifier.size(30.dp)) {
+        Icon(Icons.Rounded.Info, "Details", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    if (open) AlertDialog(
+        onDismissRequest = { open = false },
+        confirmButton = { TextButton({ open = false }) { Text("Got it") } },
+        title = { Text(title) },
+        text = { Text(text) },
+    )
 }
 
 fun segShape(i: Int, n: Int, outer: Dp = 20.dp, inner: Dp = 5.dp) = RoundedCornerShape(

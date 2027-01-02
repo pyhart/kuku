@@ -1,18 +1,18 @@
 package com.ryanjr.app
 
-import android.content.ContentValues
+import android.app.DownloadManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.os.Environment
-import android.provider.MediaStore
+import android.provider.Settings
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
@@ -21,39 +21,66 @@ object Updater {
     fun installedCode(ctx: Context): Long =
         try { ctx.packageManager.getPackageInfo(ctx.packageName, 0).longVersionCode } catch (_: Exception) { 0L }
 
-    /** The newest build if it is newer than this one, else null. */
+    private fun dm(ctx: Context) = ctx.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+
+    /** The newest build if it is newer than this one, else null. Carries code, size, name, url. */
     suspend fun newer(ctx: Context): JSONObject? {
         val j = Api.get("/api/app/update")
         return if (j.optLong("code") > installedCode(ctx)) j else null
     }
 
-    /** Saves the build to Downloads/LIWOO.apk and returns where it is. */
-    suspend fun download(ctx: Context, onProgress: (Int) -> Unit): Uri {
-        if (Build.VERSION.SDK_INT < 29) throw ApiError("Updating inside the app needs Android 10 or newer.")
-        val cr = ctx.contentResolver
-        try { cr.delete(MediaStore.Downloads.EXTERNAL_CONTENT_URI, "${MediaStore.MediaColumns.DISPLAY_NAME}=?", arrayOf("LIWOO.apk")) } catch (_: Exception) {}
-        val v = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, "LIWOO.apk")
-            put(MediaStore.MediaColumns.MIME_TYPE, "application/vnd.android.package-archive")
-            put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
-            put(MediaStore.MediaColumns.IS_PENDING, 1)
-        }
-        val uri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v) ?: throw ApiError("Could not save the file.")
-        try {
-            (cr.openOutputStream(uri) ?: throw ApiError("Could not save the file.")).use { Api.download("/api/app/apk", it, onProgress) }
-        } catch (e: Exception) { try { cr.delete(uri, null, null) } catch (_: Exception) {}; throw e }
-        cr.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
-        return uri
+    // The current download is remembered on the phone, so it keeps running and its progress still
+    // shows after you leave this screen. Android draws its own download notification while it runs.
+    fun dlId(ctx: Context): Long = Api.prefs.getLong("dlId", -1L)
+    fun dlCode(ctx: Context): Long = Api.prefs.getLong("dlCode", -1L)
+
+    /** Start a background download of [code] from [url] (the public GitHub release, no server load). */
+    fun start(ctx: Context, code: Long, url: String) {
+        reset(ctx)
+        val req = DownloadManager.Request(Uri.parse(url))
+            .setTitle("LIWOO build $code")
+            .setDescription("Downloading the update")
+            .setMimeType("application/vnd.android.package-archive")
+            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+            .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "LIWOO-$code.apk")
+        val id = dm(ctx).enqueue(req)
+        Api.prefs.edit().putLong("dlId", id).putLong("dlCode", code).apply()
+    }
+
+    /** [status, percent]. status is a DownloadManager.STATUS_* value, or -1 when nothing is queued. */
+    fun progress(ctx: Context): IntArray {
+        val id = dlId(ctx); if (id < 0) return intArrayOf(-1, -1)
+        return try {
+            dm(ctx).query(DownloadManager.Query().setFilterById(id)).use { c ->
+                if (c == null || !c.moveToFirst()) return intArrayOf(-1, -1)
+                val st = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
+                val so = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
+                val tot = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
+                intArrayOf(st, if (tot > 0) (so * 100 / tot).toInt() else -1)
+            }
+        } catch (_: Exception) { intArrayOf(-1, -1) }
+    }
+
+    /** An installable content link to the finished download, or null. */
+    fun downloadedUri(ctx: Context): Uri? {
+        val id = dlId(ctx); if (id < 0) return null
+        return try { dm(ctx).getUriForDownloadedFile(id) } catch (_: Exception) { null }
     }
 
     /** Opens Android's installer. The first time, Android asks to allow installs from this app. */
     fun install(ctx: Context, uri: Uri): Boolean {
         if (!ctx.packageManager.canRequestPackageInstalls()) {
-            ctx.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            ctx.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             return false
         }
         ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
         return true
+    }
+
+    /** Forget and delete any queued or finished download, so the next Update starts fresh. */
+    fun reset(ctx: Context) {
+        val id = dlId(ctx); if (id >= 0) try { dm(ctx).remove(id) } catch (_: Exception) {}
+        Api.prefs.edit().remove("dlId").remove("dlCode").apply()
     }
 
     /** Looks at most once every 6 hours, so it never slows the app. */
@@ -68,24 +95,40 @@ object Updater {
 @Composable
 fun UpdatePrompt() {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
     var found by remember { mutableStateOf<JSONObject?>(null) }
-    var pct by remember { mutableIntStateOf(-1) }
+    var prog by remember { mutableIntStateOf(-1) }
+    var working by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { if (Api.signedIn) found = Updater.autoCheck(ctx) }
     val f = found ?: return
+    val code = f.optLong("code")
+    // Follow the background download and install the moment it finishes. Leaving the dialog does not
+    // stop it: Android keeps downloading and shows its own notification.
+    LaunchedEffect(working) {
+        while (working) {
+            val p = Updater.progress(ctx); prog = p[1]
+            when {
+                p[0] == DownloadManager.STATUS_SUCCESSFUL -> { working = false; Updater.downloadedUri(ctx)?.let { Updater.install(ctx, it) }; found = null }
+                p[0] == DownloadManager.STATUS_FAILED || p[0] < 0 -> { working = false; toast(ctx, "Download stopped. Tap Update to retry.") }
+            }
+            delay(700)
+        }
+    }
     AlertDialog(
-        onDismissRequest = { if (pct < 0) found = null },
+        onDismissRequest = { if (!working) found = null },
         title = { Text("Update available") },
-        text = { Text(if (pct >= 0) "Downloading $pct%" else "Build ${f.optLong("code")} is ready (${f.optLong("size") / 1048576} MB).") },
+        text = { Text(if (working) (if (prog >= 0) "Downloading $prog%" else "Starting…") else "Build $code is ready (${f.optLong("size") / 1048576} MB).") },
         confirmButton = {
             TextButton({
-                scope.launch {
-                    try { val u = Updater.download(ctx) { pct = it }; found = null; pct = -1; Updater.install(ctx, u) }
-                    catch (e: ApiError) { pct = -1; toast(ctx, e.message ?: "Update failed") }
+                // Already downloaded this build? install the saved file instead of fetching it again.
+                if (Updater.dlCode(ctx) == code && Updater.progress(ctx)[0] == DownloadManager.STATUS_SUCCESSFUL) {
+                    Updater.downloadedUri(ctx)?.let { Updater.install(ctx, it) }; found = null
+                } else {
+                    val url = f.optString("url")
+                    if (url.isBlank()) toast(ctx, "No download link.") else { Updater.start(ctx, code, url); working = true }
                 }
-            }, enabled = pct < 0) { Text("Update") }
+            }, enabled = !working) { Text("Update") }
         },
-        dismissButton = { TextButton({ found = null }, enabled = pct < 0) { Text("Later") } },
+        dismissButton = { TextButton({ found = null }, enabled = !working) { Text("Later") } },
     )
 }
 
@@ -95,7 +138,8 @@ fun UpdatePage(back: () -> Unit) {
     val scope = rememberCoroutineScope()
     var state by remember { mutableStateOf("") }
     var latest by remember { mutableStateOf<JSONObject?>(null) }
-    var pct by remember { mutableIntStateOf(-1) }
+    var prog by remember { mutableIntStateOf(-1) }
+    var working by remember { mutableStateOf(false) }
     // Backend (admin) section state: declared here in the composable body, not inside the LazyListScope below.
     var ver by remember { mutableStateOf<JSONObject?>(null) }
     var bstate by remember { mutableStateOf("") }
@@ -107,17 +151,42 @@ fun UpdatePage(back: () -> Unit) {
         item { Seg(1, 2) { TitleSub("Newest build"); Text(latest?.optLong("code")?.toString() ?: "-", style = MaterialTheme.typography.titleMedium) } }
         item {
             Spacer(Modifier.height(12.dp))
-            val newer = (latest?.optLong("code") ?: 0L) > mine
+            val lcode = latest?.optLong("code") ?: 0L
+            val newer = lcode > mine
+            val dlDone = Updater.dlCode(ctx) == lcode && lcode > 0 && Updater.progress(ctx)[0] == DownloadManager.STATUS_SUCCESSFUL
+            // The download runs in the background; poll it so the bar and percent keep moving here too.
+            LaunchedEffect(working) {
+                while (working) {
+                    val p = Updater.progress(ctx); prog = p[1]
+                    when {
+                        p[0] == DownloadManager.STATUS_SUCCESSFUL -> { working = false; state = "Downloaded. Tap Install." }
+                        p[0] == DownloadManager.STATUS_FAILED || p[0] < 0 -> { working = false; state = "The download stopped. Tap Re-download." }
+                    }
+                    delay(600)
+                }
+            }
             Button({
                 scope.launch {
                     state = ""
                     try {
-                        if (!newer) { latest = Api.get("/api/app/update"); state = if (latest!!.optLong("code") > mine) "" else "You have the newest build." }
-                        else { val u = Updater.download(ctx) { pct = it }; pct = -1; if (!Updater.install(ctx, u)) state = "Allow installs from this app, then press Update again." }
-                    } catch (e: ApiError) { pct = -1; state = e.message ?: "Could not check" }
+                        when {
+                            dlDone -> { Updater.downloadedUri(ctx)?.let { if (!Updater.install(ctx, it)) state = "Allow installs from this app, then tap Install again." } }
+                            newer -> { val url = latest!!.optString("url"); if (url.isBlank()) state = "No download link." else { Updater.start(ctx, lcode, url); working = true } }
+                            else -> { latest = Api.get("/api/app/update"); if (latest!!.optLong("code") <= mine) state = "You have the newest build." }
+                        }
+                    } catch (e: ApiError) { state = e.message ?: "Could not check" }
                 }
-            }, Modifier.fillMaxWidth(), enabled = pct < 0) { Text(if (pct >= 0) "Downloading $pct%" else if (newer) "Update" else "Check") }
-            if (pct >= 0) LinearProgressIndicator(progress = { pct / 100f }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+            }, Modifier.fillMaxWidth(), enabled = !working) {
+                Text(when { working -> if (prog >= 0) "Downloading $prog%" else "Starting…"; dlDone -> "Install"; newer -> "Update"; else -> "Check" })
+            }
+            if (working) {
+                if (prog >= 0) LinearProgressIndicator(progress = { prog / 100f }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+                else LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp))
+            }
+            // If a download is corrupt or stuck, clear it and pull a fresh copy.
+            if (Updater.dlCode(ctx) >= 0 || working) {
+                TextButton({ Updater.reset(ctx); working = false; prog = -1; state = "Cleared. Tap Update to download again." }, Modifier.padding(top = 4.dp)) { Text("Reset / re-download") }
+            }
             ErrorLine(state)
         }
 

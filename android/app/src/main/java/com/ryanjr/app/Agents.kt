@@ -498,8 +498,8 @@ private fun ChatSelectPage(email: String, initial: Set<String>, onChange: (Set<S
     val q1 = if (email.isNotBlank()) "?email=" + Api.enc(email) else ""
     LaunchedEffect(email) {
         val out = LinkedHashMap<String, JSONObject>()
-        try { Api.get("/api/groups/conversations$q1").optJSONArray("items")?.let { a -> for (i in 0 until a.length()) { val c = a.getJSONObject(i); val id = c.optString("id"); if (id.startsWith("sc_")) out[id] = obj("id" to id, "name" to c.optString("name").ifBlank { c.optString("sub") }, "image" to c.optString("image")) } } } catch (_: ApiError) {}
-        try { Api.get("/api/groups$q1").optJSONArray("joined")?.let { a -> for (i in 0 until a.length()) { val g = a.getJSONObject(i); val id = g.optString("id"); out[id] = obj("id" to id, "name" to g.optString("name").ifBlank { id }, "image" to g.optString("image")) } } } catch (_: ApiError) {}
+        try { Api.get("/api/groups/conversations$q1").optJSONArray("items")?.let { a -> for (i in 0 until a.length()) { val c = a.getJSONObject(i); val id = c.optString("id"); if (id.startsWith("sc_")) out[id] = obj("id" to id, "name" to c.optString("name").ifBlank { c.optString("sub") }.ifBlank { "Chat" }, "image" to c.optString("image")) } } } catch (_: ApiError) {}
+        try { Api.get("/api/groups$q1").optJSONArray("joined")?.let { a -> for (i in 0 until a.length()) { val g = a.getJSONObject(i); val id = g.optString("id"); out[id] = obj("id" to id, "name" to g.optString("name").ifBlank { "Group" }, "image" to g.optString("image")) } } } catch (_: ApiError) {}
         rows = out.values.toList(); loading = false
     }
     fun toggle(id: String) { sel = if (id in sel) sel - id else sel + id; onChange(sel) }

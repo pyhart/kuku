@@ -115,11 +115,14 @@ fun BackendsPage(back: () -> Unit) {
         if (Access.admin) {
             // The backend never sends the key back, only whether one is set (loaded in the body above).
             item { SectionTitle("Peer sync key") }
+            item { InfoEye("Each backend (this phone, the always-on PC, any other) can copy another backend's agents and roles. The sync key is just a shared password that lets them trust each other to do it. Tap \"Generate a key\" once, then type that SAME key on your other backends. Leave it blank and pulling still works between backends on this one device. The key is never shown again after it is saved.", "What is the sync key?") }
             item {
                 OutlinedTextField(
                     syncKey, { syncKey = it }, Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(16.dp),
-                    label = { Text(if (keySet) "A key is set — type a new one to change it" else "Shared key (same on every backend)") },
+                    label = { Text(if (keySet) "A key is set — type or generate a new one to change it" else "Shared key (same on every backend)") },
                 )
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton({ val pool = "abcdefghijkmnpqrstuvwxyz23456789"; syncKey = buildString { repeat(12) { append(pool[pool.indices.random()]) } } }, Modifier.fillMaxWidth()) { Text("Generate a key") }
                 Spacer(Modifier.height(8.dp))
                 Button({
                     keyBusy = true
@@ -129,8 +132,6 @@ fun BackendsPage(back: () -> Unit) {
                         keyBusy = false
                     }
                 }, Modifier.fillMaxWidth(), enabled = !keyBusy && syncKey.isNotBlank()) { Text(if (keyBusy) "Saving…" else "Save key") }
-                Spacer(Modifier.height(6.dp))
-                Text("Set the same key on each backend, then pull one from another below. With no key, pulling works only between backends on this device.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(12.dp))
             }
             val peers = items.filter { it.optString("url") != active }

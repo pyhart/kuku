@@ -42,7 +42,7 @@ async function latest() {
   const j = JSON.parse(body); const a = (j.assets || []).find((x) => /\.apk$/i.test(x.name));
   const m = /Build\s+(\d+)/i.exec(j.body || '');
   if (!a || !m) throw new Error('No build found on the release.');
-  info = { code: Number(m[1]), size: a.size, name: a.name, assetId: a.id }; infoAt = Date.now();
+  info = { code: Number(m[1]), size: a.size, name: a.name, assetId: a.id, url: a.browser_download_url }; infoAt = Date.now();
   return info;
 }
 
