@@ -307,12 +307,15 @@ fun ProxiesPage(back: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var prog by remember { mutableStateOf<JSONObject?>(null) }
     var cleaning by remember { mutableStateOf(false) }
+    var fetching by remember { mutableStateOf(false) }
+    var auto by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         try {
             val c = Api.get("/api/proxy")
             enabled = c.optBoolean("enabled"); fallback = c.optBoolean("fallbackDirect"); mode = c.optString("mode", "failover")
             count = c.optInt("count"); text = c.strs("proxies").joinToString("\n")
         } catch (_: ApiError) {}
+        try { auto = Api.get("/api/proxy/fetch/status").optBoolean("auto") } catch (_: ApiError) {}
     }
     suspend fun save(quiet: Boolean) {
         try {
@@ -373,6 +376,30 @@ fun ProxiesPage(back: () -> Unit) {
                 Spacer(Modifier.height(8.dp))
                 LinearProgressIndicator(progress = { if (it.optInt("total") > 0) it.optInt("done").toFloat() / it.optInt("total") else 0f }, Modifier.fillMaxWidth())
                 Text("${it.optInt("done")} of ${it.optInt("total")} tested", style = MaterialTheme.typography.bodySmall)
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+        item {
+            SectionTitle("Get proxies automatically")
+            InfoEye("Pulls fresh proxies from free public lists (no sign-up, only free sources), tests each one against Mobi, and adds only the ones that actually work. Turn on the switch to keep doing this on its own in the background.", "Auto proxy fetch")
+            FilledTonalButton({
+                fetching = true
+                scope.launch {
+                    try {
+                        Api.post("/api/proxy/fetch")
+                        var j = Api.get("/api/proxy/fetch/status")
+                        while (j.optBoolean("running")) { delay(1000); j = Api.get("/api/proxy/fetch/status") }
+                        val c = Api.get("/api/proxy"); count = c.optInt("count"); text = c.strs("proxies").joinToString("\n")
+                        if (j.optString("error").isNotBlank()) toast(ctx, j.optString("error"))
+                        else toast(ctx, "Added ${j.optInt("lastAdded")} working of ${j.optInt("lastTested")} tested")
+                    } catch (e: ApiError) { toast(ctx, e.message ?: "") }
+                    fetching = false
+                }
+            }, Modifier.fillMaxWidth(), enabled = !fetching) { Text(if (fetching) "Fetching and testing…" else "Fetch working proxies now") }
+            Spacer(Modifier.height(10.dp))
+            SwitchRow(0, 1, "Keep fetching new ones automatically", auto) {
+                auto = it
+                scope.launch { try { Api.post("/api/proxy/fetch/auto", obj("on" to it)); toast(ctx, if (it) "Auto-fetch on" else "Auto-fetch off") } catch (e: ApiError) { auto = !it; toast(ctx, e.message ?: "") } }
             }
             Spacer(Modifier.height(12.dp))
         }
