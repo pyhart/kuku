@@ -1070,6 +1070,13 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, { ok: true });
     }
 
+    // Which version this backend is running, and (admin only) update it from GitHub then restart.
+    if (url.pathname === '/api/version' && req.method === 'GET') return json(res, 200, { ...(await require('./selfupdate').version()), app: 'liwoo', host: os.hostname() });
+    if (url.pathname === '/api/update' && req.method === 'POST') {
+      if (!auth.isAdmin(auth.who(req))) return json(res, 403, { error: 'Only the admin can update the backend.' });
+      return json(res, 200, await require('./selfupdate').update());
+    }
+
     // Sync this server with the others on demand. Tries the cloud (if this machine has a valid
     // license) and, when given a peer URL, pulls that peer's agent config over HTTP and merges it.
     // Neither failure throws, so the phone's local server (which has no license) still syncs from a peer.

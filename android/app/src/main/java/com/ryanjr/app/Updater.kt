@@ -115,5 +115,44 @@ fun UpdatePage(back: () -> Unit) {
             if (pct >= 0) LinearProgressIndicator(progress = { pct / 100f }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
             ErrorLine(state)
         }
+
+        // Admin only: the version the connected backend is running, and a button to update it from
+        // GitHub and restart it. A backend bundled inside the app reports that it updates with the app.
+        if (Access.admin) {
+            // On demand only: nothing is fetched until you tap Check, so it never polls in the background.
+            var ver by remember { mutableStateOf<JSONObject?>(null) }
+            var bstate by remember { mutableStateOf("") }
+            var busy by remember { mutableStateOf(false) }
+            var checking by remember { mutableStateOf(false) }
+            item { Spacer(Modifier.height(20.dp)); SectionTitle("Backend") }
+            item {
+                Seg(0, 2) {
+                    TitleSub("Running version")
+                    val v = ver
+                    Text(if (v == null) "Tap Check" else if (v.optBoolean("repo")) "${v.optString("sha")} · ${v.optString("date")}" else "Bundled build", style = MaterialTheme.typography.titleMedium)
+                    if (v != null && v.optString("subject").isNotBlank()) Text(v.optString("subject"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton({
+                        checking = true
+                        scope.launch { try { ver = Api.get("/api/version") } catch (e: ApiError) { bstate = e.message ?: "Could not check" }; checking = false }
+                    }, enabled = !checking) { Text(if (checking) "Checking…" else "Check version") }
+                }
+            }
+            item {
+                Seg(1, 2) {
+                    Button({
+                        busy = true; bstate = ""
+                        scope.launch {
+                            try { val r = Api.post("/api/update"); bstate = r.optString("message"); if (r.optBoolean("updated")) { kotlinx.coroutines.delay(4000); try { ver = Api.get("/api/version") } catch (_: ApiError) {} } }
+                            catch (e: ApiError) { bstate = e.message ?: "Update failed" }
+                            busy = false
+                        }
+                    }, Modifier.fillMaxWidth(), enabled = !busy) { Text(if (busy) "Updating…" else "Update backend") }
+                    Spacer(Modifier.height(6.dp))
+                    Text("Pulls the latest code from GitHub and restarts this backend. The always-on PC comes back on its own in a few seconds.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    ErrorLine(bstate)
+                }
+            }
+        }
     }
 }
