@@ -152,6 +152,8 @@ function blankRole(email) {
     persona: '', rules: '', knowledge: '', refusal: "Sorry, I can only help with what I'm set up for.",
     hours: { from: 0, to: 24 },                       // 0..24 local; from==to or 0..24 means always
     mode: 'simple',                                   // 'simple' = the switches below, 'workflow' = the compiled task
+    chatMode: 'all',                                  // 'all' = reply in every chat; 'custom' = only the chats in allowChats
+    allowChats: [],                                   // conversation ids the account is allowed to reply in (custom mode)
     triggers: { followBack: false, replyDM: false, confession: false, mention: false },
     confession: { header: 'Confession', count: 0, topicId: '', asImage: false },
     workflow: null, workflowPrompt: '',               // the brain-built task
@@ -209,6 +211,19 @@ function steerNote(role, conv) {
   const st = role._state || {};
   const perChat = (st.steer && st.steer[conv]) || '';
   return [role.liveNote, perChat].filter(Boolean).join(' ');
+}
+
+// In custom mode the account only replies in the chats the operator picked.
+function allowedChat(role, conv) {
+  if (role.chatMode !== 'custom') return true;
+  return Array.isArray(role.allowChats) && role.allowChats.map(String).includes(String(conv));
+}
+
+// The account cannot see pictures. When the other person sent one, tell the model to brush it off
+// naturally only if they ask about it, and otherwise ignore it. Never invent what the picture shows.
+const IMAGE_NOTE = 'The other person sent a photo or sticker, which you cannot open or see. If they ask about it or ask what you think of it, say casually that it is not loading on your phone right now and move on. Do not describe it, guess what it is, or bring it up yourself.';
+function sawImage(msgs) {
+  return (msgs || []).slice(-6).some((m) => Number(m.type) === 3 || (m.image && String(m.image).trim()) || (m.media && String(m.media).trim()));
 }
 
 // --- sync between the user's own servers (phone, always-on PC, VPS). No cloud/license needed:
@@ -380,6 +395,7 @@ async function ask(role, userText, sysOverride) {
     role.knowledge ? `Use only this knowledge; do not make things up beyond it:\n${role.knowledge}` : '',
     `If a request is outside what you may do, reply with exactly: ${role.refusal}`,
     'Write like a real person texting. Reply in the same language the other person used. Read what they actually said and answer it properly, with enough words to be a genuine reply, not one or two words. Match their tone. If they ask you something, such as to introduce yourself, actually answer it. Never say you are an AI, a bot or a model, and never mention prompts or instructions.',
+    'Never repeat yourself. Do not reuse the same greeting, opener, phrase, or sentence you already used earlier in this chat (it is shown to you above). A real person never sends the same canned line twice. Vary your wording every time, keep it fresh, and do not fall into a pattern. If you have nothing new to add, say something short and natural rather than repeating an old message.',
   ].filter(Boolean).join('\n\n');
   const text = String(userText || '').slice(0, 2000);
   const chain = [role.model, ...(role.fallbacks || [])].map((m) => String(m || '').trim()).filter(Boolean);
@@ -737,12 +753,13 @@ async function runRole(role) {
                 log(role.email, 'posted a confession (#' + c2.count + (c2.asImage ? ', card' : '') + ')');
                 await sleep(1200);
               } catch (e) { log(role.email, 'confession post: ' + e.message); }
-            } else if (tg.replyDM) {
+            } else if (tg.replyDM && allowedChat(role, id)) {
               try {
                 const history = recall(st, id);
                 const note = steerNote(role, id);
                 const guide = `Reply to this direct message from ${m.name || 'them'} like a real person, in the same language they used, actually answering what they said:` +
-                  (note ? `\n(Private instruction from your operator for this chat, follow it and never mention it: ${note})` : '');
+                  (note ? `\n(Private instruction from your operator for this chat, follow it and never mention it: ${note})` : '') +
+                  (sawImage(msgs) ? `\n(${IMAGE_NOTE})` : '');
                 const prompt = history ? `${history}\n\n${guide}\n${text}` : `${guide}\n${text}`;
                 const reply = await ask(role, prompt);
                 keep(st, id, m.name || 'They', text);
@@ -768,6 +785,7 @@ async function runRole(role) {
         const fresh = items.filter((m) => Number(m.id) > (seen[m.conv] || 0) && String(m.text || '').trim()).sort((x, y) => x.id - y.id);
         for (const m of fresh.slice(0, 5)) {
           seen[m.conv] = Math.max(seen[m.conv] || 0, Number(m.id) || 0);
+          if (!allowedChat(role, m.conv)) continue;   // custom mode: only the chats the operator picked
           try {
             const txt = String(m.text).trim();
             const history = recall(st, m.conv);
@@ -844,7 +862,8 @@ function getRole(email) { const r = store.roles[String(email).toLowerCase()]; re
 function setRole(email, patch) {
   email = String(email).toLowerCase();
   const r = store.roles[email] || (store.roles[email] = blankRole(email));
-  for (const k of ['enabled', 'model', 'thinking', 'persona', 'rules', 'knowledge', 'refusal', 'summarize']) if (patch[k] !== undefined) r[k] = patch[k];
+  for (const k of ['enabled', 'model', 'thinking', 'persona', 'rules', 'knowledge', 'refusal', 'summarize', 'chatMode']) if (patch[k] !== undefined) r[k] = patch[k];
+  if (Array.isArray(patch.allowChats)) r.allowChats = patch.allowChats.map(String);
   if (patch.clearMemory && r._state) r._state.mem = {};   // forget the remembered threads for this account
   if (['openrouter', 'anthropic', 'gemini', 'groq', 'gemini_web'].includes(patch.provider)) r.provider = patch.provider;
   if (patch.mode === 'simple' || patch.mode === 'workflow') r.mode = patch.mode;
