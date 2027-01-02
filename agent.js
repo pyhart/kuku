@@ -166,6 +166,76 @@ function withinHours(h) {
   return h.from < h.to ? (n >= h.from && n < h.to) : (n >= h.from || n < h.to);
 }
 
+// --- in-chat operator commands. Typed in the app chat ("/cc give her the same energy"),
+// never sent to the other person. They steer how the account talks, per chat or account-wide,
+// and control when it is active. Returns a short line to show the operator.
+function applyCommand(email, conv, text) {
+  email = String(email || '').toLowerCase();
+  if (!email) return { ok: false, message: 'No account.' };
+  const r = store.roles[email] || (store.roles[email] = blankRole(email));
+  const st = r._state || (r._state = { followers: [], convs: {} });
+  const raw = String(text || '').trim();
+  const m = raw.match(/^\/(\w+)\s*([\s\S]*)$/);
+  if (!m) return { ok: false, message: 'Not a command. Try /help.' };
+  const cmd = m[1].toLowerCase(), arg = m[2].trim();
+  const clearish = (s) => !s || /^(clear|reset|off|none)$/i.test(s);
+  if (cmd === 'cc' || cmd === 'flow' || cmd === 'style') {
+    if (!conv) return { ok: false, message: 'Open a chat first, then /cc how to handle it.' };
+    if (!st.steer) st.steer = {};
+    if (clearish(arg)) { delete st.steer[conv]; save(); return { ok: true, kind: 'steer', message: 'Cleared the steer for this chat.' }; }
+    st.steer[conv] = arg; save();
+    return { ok: true, kind: 'steer', message: 'Got it. I will handle this chat that way.' };
+  }
+  if (cmd === 'ccall' || cmd === 'persona' || cmd === 'allchats') {
+    if (clearish(arg)) { r.liveNote = ''; save(); return { ok: true, message: 'Cleared the account-wide steer.' }; }
+    r.liveNote = arg; save(); return { ok: true, message: 'Applied to every chat on this account.' };
+  }
+  if (cmd === 'active' || cmd === 'hours') {
+    if (clearish(arg) || /^(on|always)$/i.test(arg)) { r.hours = { from: 0, to: 24 }; save(); return { ok: true, kind: 'active', message: 'Always active now.' }; }
+    const mm = arg.match(/^(\d{1,2})(?::\d{2})?\s*-\s*(\d{1,2})(?::\d{2})?$/);
+    if (!mm) return { ok: false, message: 'Use /active 9-23 (hours), or /active off.' };
+    const from = Math.max(0, Math.min(24, parseInt(mm[1], 10))), to = Math.max(0, Math.min(24, parseInt(mm[2], 10)));
+    r.hours = { from, to }; save();
+    return { ok: true, kind: 'active', message: `Active ${from}:00-${to}:00.` };
+  }
+  if (cmd === 'pause' || cmd === 'mute' || cmd === 'stop') { r.paused = true; save(); return { ok: true, kind: 'pause', message: 'Paused. It will not reply until /resume.' }; }
+  if (cmd === 'resume' || cmd === 'unmute' || cmd === 'start') { r.paused = false; save(); return { ok: true, kind: 'pause', message: 'Resumed.' }; }
+  if (cmd === 'help' || cmd === 'commands') return { ok: true, message: '/cc <how to handle this chat> | /cc clear | /ccall <all chats> | /active 9-23 | /active off | /pause | /resume' };
+  return { ok: false, message: 'Unknown command. Try /help.' };
+}
+
+// The operator's live steer for a chat (per-chat plus account-wide), as one private note.
+function steerNote(role, conv) {
+  const st = role._state || {};
+  const perChat = (st.steer && st.steer[conv]) || '';
+  return [role.liveNote, perChat].filter(Boolean).join(' ');
+}
+
+// --- sync between the user's own servers (phone, always-on PC, VPS). No cloud/license needed:
+// one server pulls another's agent config (roles, personas, models, provider keys) over HTTP.
+function exportState() { return { roles: store.roles, providers: store.providers, key: store.key }; }
+function importState(bundle) {
+  if (!bundle || typeof bundle !== 'object') return { roles: 0, providers: 0 };
+  let roles = 0, providers = 0;
+  if (bundle.roles && typeof bundle.roles === 'object') {
+    for (const [email, r] of Object.entries(bundle.roles)) {
+      if (!r || typeof r !== 'object') continue;
+      const keepState = store.roles[email] && store.roles[email]._state;   // never clobber local chat memory
+      store.roles[email] = r;
+      if (keepState) store.roles[email]._state = keepState;
+      roles++;
+    }
+  }
+  if (bundle.providers && typeof bundle.providers === 'object') {
+    for (const [uid, p] of Object.entries(bundle.providers)) { store.providers[uid] = Object.assign({}, store.providers[uid], p); providers++; }
+  }
+  if (!store.key && bundle.key) store.key = bundle.key;
+  save();
+  return { roles, providers };
+}
+function syncKey() { return String(store.syncKey || ''); }
+function setSyncKey(k) { store.syncKey = String(k || '').trim(); save(); return true; }
+
 // --- the providers. Each returns the model's text, or throws.
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0 Safari/537.36';
 
@@ -646,11 +716,15 @@ async function runRole(role) {
           const id = c.id;
           const h = await groups.history(id, role.email).catch(() => null);
           const msgs = (h && h.messages) || [];
+          if (!msgs.length) continue;
           const me = String((h && h.me) || a.uid || '');
           const last = Number(st.convs[id] || 0);
-          const incoming = msgs.filter((m) => Number(m.id) > last && String(m.from) !== me && String(m.text || '').trim());
-          if (!msgs.length) continue;
+          // Always advance the watermark so we never re-read old messages.
           st.convs[id] = Math.max(last, ...msgs.map((m) => Number(m.id) || 0));
+          // If we cannot tell which messages are our own (no "me" id), stop here. Replying would
+          // treat the bot's own replies as new incoming messages and answer itself forever.
+          if (!me) { log(role.email, 'skip ' + id + ': own id unknown, not replying to avoid a self-reply loop'); continue; }
+          const incoming = msgs.filter((m) => Number(m.id) > last && String(m.from) !== me && String(m.text || '').trim());
           for (const m of incoming.slice(-3)) {
             const text = String(m.text).trim();
             if (tg.confession) {
@@ -666,7 +740,9 @@ async function runRole(role) {
             } else if (tg.replyDM) {
               try {
                 const history = recall(st, id);
-                const guide = `Reply to this direct message from ${m.name || 'them'} like a real person, in the same language they used, actually answering what they said:`;
+                const note = steerNote(role, id);
+                const guide = `Reply to this direct message from ${m.name || 'them'} like a real person, in the same language they used, actually answering what they said:` +
+                  (note ? `\n(Private instruction from your operator for this chat, follow it and never mention it: ${note})` : '');
                 const prompt = history ? `${history}\n\n${guide}\n${text}` : `${guide}\n${text}`;
                 const reply = await ask(role, prompt);
                 keep(st, id, m.name || 'They', text);
@@ -695,7 +771,9 @@ async function runRole(role) {
           try {
             const txt = String(m.text).trim();
             const history = recall(st, m.conv);
-            const guide = 'Someone mentioned you in a group chat. Read their message below and reply to it like a real person would, in the same language they used. Give a real answer that actually responds to what they said, not just one or two words. Match the mood of the group. Do not use dashes.';
+            const note = steerNote(role, m.conv);
+            const guide = 'Someone mentioned you in a group chat. Read their message below and reply to it like a real person would, in the same language they used. Give a real answer that actually responds to what they said, not just one or two words. Match the mood of the group. Do not use dashes.' +
+              (note ? `\n(Private instruction from your operator, follow it and never mention it: ${note})` : '');
             const prompt = history ? `${history}\n\n${guide}\n${txt}` : `${guide}\n${txt}`;
             const reply = await ask(role, prompt);
             keep(st, m.conv, 'They', txt);
@@ -715,7 +793,7 @@ async function loop() {
   if (running) return; running = true;
   for (;;) {
     beat = Date.now();
-    const roles = Object.values(store.roles).filter((r) => r.enabled && withinHours(r.hours));
+    const roles = Object.values(store.roles).filter((r) => r.enabled && !r.paused && withinHours(r.hours));
     for (const r of roles) { try { await runRole(r); } catch (e) { log(r.email, 'run: ' + e.message); } }
     await sleep(roles.length ? 5000 : 60000);
   }
@@ -782,4 +860,4 @@ function hasKey() { return Boolean(store.key); }
 function rawKey() { return store.key || ''; }
 function maskedKey() { const k = store.key || ''; return k ? k.slice(0, 6) + '…' + k.slice(-4) : ''; }
 
-module.exports = { setAccountProvider, boot, listRoles, getRole, setRole, removeRole, setKey, hasKey, rawKey, maskedKey, userProviders, setProvider, hasAnyProvider, compile, catalogue: catalogueText };
+module.exports = { setAccountProvider, boot, listRoles, getRole, setRole, removeRole, setKey, hasKey, rawKey, maskedKey, userProviders, setProvider, hasAnyProvider, compile, catalogue: catalogueText, applyCommand, exportState, importState, syncKey, setSyncKey };

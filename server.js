@@ -687,6 +687,14 @@ const server = http.createServer(async (req, res) => {
       res.setHeader('Set-Cookie', auth.clearCookie());
       return json(res, 200, { ok: true });
     }
+    // Peer sync: another of the user's own servers (phone, PC, VPS) pulls this server's agent
+    // config. Allowed from localhost, or with the matching shared sync key, so it needs no login.
+    if (url.pathname === '/api/agent/export' && req.method === 'GET') {
+      const ag = require('./agent');
+      const k = ag.syncKey(), given = url.searchParams.get('key') || '';
+      if (!auth.isLocal(req) && !(k && given === k)) return json(res, 403, { error: 'Bad or missing sync key.' });
+      return json(res, 200, ag.exportState());
+    }
     // everything else under /api needs the signed-in user
     if (url.pathname.startsWith('/api/') && !auth.who(req)) {
       return json(res, 401, { error: 'Sign in first.', auth: true });
@@ -820,6 +828,11 @@ const server = http.createServer(async (req, res) => {
         if (url.pathname === '/api/agent/role' && req.method === 'POST') { const b = await readBody(req); return json(res, 200, ag.setRole(b.email, b)); }
         if (url.pathname === '/api/agent/role/remove' && req.method === 'POST') { const b = await readBody(req); return json(res, 200, { ok: ag.removeRole(b.email) }); }
         if (url.pathname === '/api/agent/compile' && req.method === 'POST') { const b = await readBody(req); return json(res, 200, await ag.compile(b.email, b.prompt)); }
+        // In-chat operator command (/cc, /active, /pause...). Never sent to the other person.
+        if (url.pathname === '/api/agent/cmd' && req.method === 'POST') { const b = await readBody(req); return json(res, 200, ag.applyCommand(b.email, b.conv, b.text)); }
+        // The shared secret that lets this server's config be pulled by the user's other servers.
+        if (url.pathname === '/api/agent/synckey' && req.method === 'GET') return json(res, 200, { set: Boolean(ag.syncKey()) });
+        if (url.pathname === '/api/agent/synckey' && req.method === 'POST') { const b = await readBody(req); ag.setSyncKey(b.key); return json(res, 200, { ok: true, set: Boolean(ag.syncKey()) }); }
         // Each user's own provider keys (OpenRouter, Anthropic, Gemini key, Gemini session). Never returns a raw key.
         if (url.pathname === '/api/agent/providers' && req.method === 'GET') return json(res, 200, { providers: ag.userProviders(uid), hasAny: ag.hasAnyProvider(uid) });
         if (url.pathname === '/api/agent/providers' && req.method === 'POST') {
@@ -1057,10 +1070,25 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, { ok: true });
     }
 
-    // Sync this server with the others on demand: pull the latest shared state and merge it in.
+    // Sync this server with the others on demand. Tries the cloud (if this machine has a valid
+    // license) and, when given a peer URL, pulls that peer's agent config over HTTP and merges it.
+    // Neither failure throws, so the phone's local server (which has no license) still syncs from a peer.
     if (req.method === 'POST' && url.pathname === '/api/sync/now') {
-      try { const r = await syncAll(); return json(res, 200, { ok: true, ...r }); }
-      catch (e) { return json(res, 200, { ok: false, error: String(e && e.message || e) }); }
+      const b = await readBody(req).catch(() => ({}));
+      const out = { ok: true, cloud: null, peer: null };
+      try { out.cloud = await syncAll(); } catch (e) { out.cloud = { error: String(e && e.message || e) }; }
+      const from = String((b && b.from) || '').trim();
+      if (from) {
+        try {
+          const k = String((b && b.key) || '');
+          const u = from.replace(/\/+$/, '') + '/api/agent/export' + (k ? ('?key=' + encodeURIComponent(k)) : '');
+          const r = await fetch(u, { signal: AbortSignal.timeout(15000) });
+          if (!r.ok) throw new Error('peer returned ' + r.status);
+          out.peer = require('./agent').importState(await r.json());
+        } catch (e) { out.peer = { error: String(e && e.message || e) }; out.ok = false; }
+      }
+      const pulled = (out.peer && out.peer.roles) || (out.cloud && out.cloud.total) || 0;
+      return json(res, 200, { ...out, total: pulled });
     }
 
     if (req.method === 'GET' && url.pathname === '/api/proxy') {
