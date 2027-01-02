@@ -227,6 +227,9 @@ private fun RoleEditor(email: String, name: String, agentData: JSONObject?, hasK
     var replyDM by remember { mutableStateOf(tg?.optBoolean("replyDM") == true) }
     var confession by remember { mutableStateOf(tg?.optBoolean("confession") == true) }
     var mention by remember { mutableStateOf(tg?.optBoolean("mention") == true) }
+    var chatMode by remember { mutableStateOf(d.optString("chatMode").ifBlank { "all" }) }
+    var allowChats by remember { mutableStateOf((d.optJSONArray("allowChats") ?: JSONArray()).let { a -> (0 until a.length()).map { a.optString(it) }.toSet() }) }
+    var selecting by remember { mutableStateOf(false) }
     var summarize by remember { mutableStateOf(d.optBoolean("summarize", true)) }
     var header by remember { mutableStateOf(d.optJSONObject("confession")?.optString("header")?.ifBlank { "Confession" } ?: "Confession") }
     var asImage by remember { mutableStateOf(d.optJSONObject("confession")?.optBoolean("asImage") == true) }
@@ -250,6 +253,8 @@ private fun RoleEditor(email: String, name: String, agentData: JSONObject?, hasK
         refusal = src.optString("refusal").ifBlank { refusal }
         val h = src.optJSONObject("hours"); from = (h?.optInt("from") ?: 0).toString(); to = (h?.optInt("to") ?: 24).toString()
         val t = src.optJSONObject("triggers"); followBack = t?.optBoolean("followBack") == true; replyDM = t?.optBoolean("replyDM") == true; confession = t?.optBoolean("confession") == true; mention = t?.optBoolean("mention") == true; summarize = src.optBoolean("summarize", true)
+        chatMode = src.optString("chatMode").ifBlank { "all" }
+        allowChats = (src.optJSONArray("allowChats") ?: JSONArray()).let { a -> (0 until a.length()).map { a.optString(it) }.toSet() }
         val c = src.optJSONObject("confession"); header = c?.optString("header")?.ifBlank { "Confession" } ?: header; asImage = c?.optBoolean("asImage") == true
         mode = src.optString("mode").ifBlank { "simple" }
         taskPrompt = src.optString("workflowPrompt"); workflow = src.optJSONObject("workflow")
@@ -282,6 +287,7 @@ private fun RoleEditor(email: String, name: String, agentData: JSONObject?, hasK
             "fallbacks" to JSONArray(fallbacks.split("\n").map { it.trim() }.filter { it.isNotEmpty() }),
             "hours" to obj("from" to (from.toIntOrNull() ?: 0), "to" to (to.toIntOrNull() ?: 24)),
             "triggers" to obj("followBack" to followBack, "replyDM" to replyDM, "confession" to confession, "mention" to mention),
+            "chatMode" to chatMode, "allowChats" to JSONArray(allowChats.toList()),
             "confession" to obj("header" to header, "asImage" to (asImage && canCard)),
             "summarize" to summarize,
         )
@@ -293,6 +299,8 @@ private fun RoleEditor(email: String, name: String, agentData: JSONObject?, hasK
     }
 
     if (picking) { TemplatePicker({ picking = false }) { apply(it); picking = false }; return }
+
+    if (selecting) { ChatSelectPage(email, allowChats, { allowChats = it; chatMode = "custom" }) { selecting = false; doSave(false) }; return }
 
     if (copying) {
         val others = (agentData?.optJSONArray("roles") ?: JSONArray()).let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) }.filter { it.optString("email").lowercase() != email.lowercase() } }
@@ -352,6 +360,21 @@ private fun RoleEditor(email: String, name: String, agentData: JSONObject?, hasK
             item { SwitchRow(1, 4, "Reply to private messages", replyDM) { replyDM = it; if (it) confession = false } }
             item { SwitchRow(2, 4, "Reply when mentioned in a group", mention) { mention = it; if (it) confession = false } }
             item { SwitchRow(3, 4, "Confession: post what people send", confession) { confession = it; if (it) { replyDM = false; mention = false } } }
+            if (replyDM || mention) {
+                item { SectionTitle("Which chats it replies to") }
+                item {
+                    val opts = listOf("all" to "All chats", "custom" to "Only chosen")
+                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                        opts.forEachIndexed { i, (k, l) -> SegmentedButton(chatMode == k, { chatMode = k }, SegmentedButtonDefaults.itemShape(i, opts.size)) { Text(l, maxLines = 1) } }
+                    }
+                }
+                if (chatMode == "custom") item {
+                    Seg(0, 1, { selecting = true }) {
+                        TitleSub("Choose chats", if (allowChats.isEmpty()) "None chosen yet — it will stay quiet everywhere" else "${allowChats.size} chosen — it replies only in these")
+                        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
             if (confession) item {
                 OutlinedTextField(header, { header = it }, Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true, label = { Text("Post title") })
             }
@@ -463,6 +486,46 @@ private val TEMPLATES = listOf(
     Templ("consultant", "Consultant", "Answers questions about your service, briefly and politely. Replies to messages, follows back.", Icons.Rounded.Person),
     Templ("confession", "Confession box", "Posts what people privately send, anonymously. Follows back. Does not chat.", Icons.Rounded.Lock),
 )
+
+/** Pick which chats the agent replies to in "custom" mode. Chosen sit on top with a check, the rest below with a +. */
+@Composable
+private fun ChatSelectPage(email: String, initial: Set<String>, onChange: (Set<String>) -> Unit, back: () -> Unit) {
+    var sel by remember { mutableStateOf(initial) }
+    var rows by remember { mutableStateOf(listOf<JSONObject>()) }
+    var q by remember { mutableStateOf("") }
+    var loading by remember { mutableStateOf(true) }
+    val q1 = if (email.isNotBlank()) "?email=" + Api.enc(email) else ""
+    LaunchedEffect(email) {
+        val out = LinkedHashMap<String, JSONObject>()
+        try { Api.get("/api/groups/conversations$q1").optJSONArray("items")?.let { a -> for (i in 0 until a.length()) { val c = a.getJSONObject(i); val id = c.optString("id"); if (id.startsWith("sc_")) out[id] = obj("id" to id, "name" to c.optString("name").ifBlank { c.optString("sub") }, "image" to c.optString("image")) } } } catch (_: ApiError) {}
+        try { Api.get("/api/groups$q1").optJSONArray("joined")?.let { a -> for (i in 0 until a.length()) { val g = a.getJSONObject(i); val id = g.optString("id"); out[id] = obj("id" to id, "name" to g.optString("name").ifBlank { id }, "image" to g.optString("image")) } } } catch (_: ApiError) {}
+        rows = out.values.toList(); loading = false
+    }
+    fun toggle(id: String) { sel = if (id in sel) sel - id else sel + id; onChange(sel) }
+    val filtered = rows.filter { q.isBlank() || it.optString("name").contains(q.trim(), true) }
+    val chosen = filtered.filter { it.optString("id") in sel }
+    val rest = filtered.filter { it.optString("id") !in sel }
+    Screen("Choose chats", back) {
+        item { OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth(), singleLine = true, leadingIcon = { Icon(Icons.Rounded.Search, null) }, placeholder = { Text("Search chats") }) }
+        item { Text("It replies only in the chats you choose here. Others it leaves alone.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp, top = 4.dp, bottom = 2.dp)) }
+        if (loading) item { Text("Loading chats…", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)) }
+        if (chosen.isNotEmpty()) item { SectionTitle("Chosen · ${sel.size}") }
+        items(chosen.size) { k -> val c = chosen[k]; ChatPick(k, chosen.size, c, true) { toggle(c.optString("id")) } }
+        if (rest.isNotEmpty()) item { SectionTitle("Other chats") }
+        items(rest.size) { k -> val c = rest[k]; ChatPick(k, rest.size, c, false) { toggle(c.optString("id")) } }
+        if (!loading && rows.isEmpty()) item { Text("No chats found for this account. Open the Chats tab first so they sync, then come back.", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)) }
+        item { Spacer(Modifier.height(24.dp)) }
+    }
+}
+
+@Composable
+private fun ChatPick(i: Int, n: Int, c: JSONObject, chosen: Boolean, onToggle: () -> Unit) {
+    Seg(i, n, onToggle) {
+        Avatar(c.optString("image"), c.optString("name"), 40.dp); Spacer(Modifier.width(12.dp))
+        TitleSub(c.optString("name").ifBlank { c.optString("id") })
+        Icon(if (chosen) Icons.Rounded.Check else Icons.Rounded.Add, if (chosen) "Chosen" else "Add", tint = if (chosen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
 
 /** Its own page for choosing a template, instead of crowding the editor. */
 @Composable

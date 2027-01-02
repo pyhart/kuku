@@ -15,6 +15,7 @@ import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -99,10 +100,53 @@ fun BackendsPage(back: () -> Unit) {
                     catch (e: ApiError) { toast(ctx, e.message ?: "Sync failed") }
                     syncing = false
                 }
-            }, Modifier.fillMaxWidth(), enabled = !syncing) { Text(if (syncing) "Syncing…" else "Sync this backend now") }
+            }, Modifier.fillMaxWidth(), enabled = !syncing) { Text(if (syncing) "Syncing…" else "Sync this backend from the cloud") }
             Spacer(Modifier.height(6.dp))
             Text("Pulls the latest shared accounts, mailboxes and settings from the cloud and merges them in. Do it whenever you want the servers to match.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(16.dp))
+        }
+
+        // Admin: a shared sync key lets this backend pull another backend's agents/roles directly, even with no license.
+        if (Access.admin) {
+            var syncKey by remember { mutableStateOf("") }
+            var keySet by remember { mutableStateOf(false) }
+            var keyBusy by remember { mutableStateOf(false) }
+            // The backend never sends the key back, only whether one is set. Leave blank to keep the current key.
+            LaunchedEffect(Unit) { try { keySet = Api.get("/api/agent/synckey").optBoolean("set") } catch (_: ApiError) {} }
+            item { SectionTitle("Peer sync key") }
+            item {
+                OutlinedTextField(
+                    syncKey, { syncKey = it }, Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(16.dp),
+                    label = { Text(if (keySet) "A key is set — type a new one to change it" else "Shared key (same on every backend)") },
+                )
+                Spacer(Modifier.height(8.dp))
+                Button({
+                    keyBusy = true
+                    scope.launch {
+                        try { val r = Api.post("/api/agent/synckey", obj("key" to syncKey.trim())); keySet = r.optBoolean("set"); toast(ctx, "Key saved") }
+                        catch (e: ApiError) { toast(ctx, e.message ?: "Could not save key") }
+                        keyBusy = false
+                    }
+                }, Modifier.fillMaxWidth(), enabled = !keyBusy && syncKey.isNotBlank()) { Text(if (keyBusy) "Saving…" else "Save key") }
+                Spacer(Modifier.height(6.dp))
+                Text("Set the same key on each backend, then pull one from another below. With no key, pulling works only between backends on this device.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(12.dp))
+            }
+            val peers = items.filter { it.optString("url") != active }
+            if (peers.isNotEmpty()) item { Text("Pull agents and roles into this backend from:", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp, bottom = 4.dp)) }
+            items(peers.size) { i ->
+                val p = peers[i]; val u = p.optString("url")
+                var pulling by remember(u) { mutableStateOf(false) }
+                OutlinedButton({
+                    pulling = true
+                    scope.launch {
+                        try { val r = Api.post("/api/sync/now", obj("from" to u, "key" to syncKey.trim())); toast(ctx, if (r.optBoolean("ok")) "Pulled. ${r.optInt("total")} accounts" else r.optString("error").ifBlank { "Pull failed" }) }
+                        catch (e: ApiError) { toast(ctx, e.message ?: "Pull failed") }
+                        pulling = false
+                    }
+                }, Modifier.fillMaxWidth().padding(bottom = 6.dp), enabled = !pulling) { Text(if (pulling) "Pulling…" else "Pull from ${p.optString("name").ifBlank { shortUrl(u) }}") }
+            }
+            item { Spacer(Modifier.height(16.dp)) }
         }
 
         item { SectionTitle("Add a backend") }

@@ -174,6 +174,14 @@ private object Local {
 
 private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 
+// A chat message that is really an operator command for the agent (handled privately, never sent to the other person).
+private val AGENT_CMDS = setOf("cc", "flow", "style", "ccall", "persona", "allchats", "active", "hours", "pause", "mute", "stop", "resume", "unmute", "start", "help", "commands")
+private fun isAgentCmd(t: String): Boolean {
+    if (!t.startsWith("/")) return false
+    val word = t.drop(1).trimStart().substringBefore(' ').lowercase()
+    return word in AGENT_CMDS
+}
+
 /** True while a chat is open: the bottom tab bar is hidden then. */
 object ChatState { var open by mutableStateOf(false) }
 
@@ -891,6 +899,16 @@ private fun ChatPage(id: String, name: String, image: String, email: String, cho
                         items(sug.size) { j -> val u = sug[j]; AssistChip(onClick = { text = text.substring(0, tag.range.first) + "@" + u.optString("name") + " " }, label = { Text(u.optString("name"), maxLines = 1) }, leadingIcon = { Avatar(u.optString("image"), u.optString("name"), 20.dp) }) }
                     }
                 }
+                if (text.trimStart().startsWith("/") && !recording) {
+                    val cmd = isAgentCmd(text.trim())
+                    Surface(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp), shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
+                        Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.Shield, null, Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (cmd) "Private command — steers the agent, not sent to them" else "/cc <how to handle this chat> · /ccall · /active 9-23 · /pause · /resume", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSecondaryContainer, maxLines = 2)
+                        }
+                    }
+                }
                 val dens = androidx.compose.ui.platform.LocalDensity.current
                 val cancelPx = with(dens) { 110.dp.toPx() }
                 val lockPx = with(dens) { 90.dp.toPx() }
@@ -963,7 +981,15 @@ private fun ChatPage(id: String, name: String, image: String, email: String, cho
                     else FilledIconButton({
                         val t = text.trim()
                         val rp = replyTo
-                        if (t.isNotEmpty()) scope.launch {
+                        // An operator command (/cc, /ccall, /active, /pause, /resume, /help) steers the agent
+                        // privately: it is NOT sent to the other person. Everything else is a normal message.
+                        if (isAgentCmd(t)) scope.launch {
+                            try {
+                                val r = Api.post("/api/agent/cmd", obj("email" to email, "conv" to id, "text" to t))
+                                toast(ctx, r.optString("message").ifBlank { if (r.optBoolean("ok")) "Done" else "Not a command" })
+                                if (r.optBoolean("ok")) text = ""
+                            } catch (e: ApiError) { toast(ctx, e.message ?: "Command failed") }
+                        } else if (t.isNotEmpty()) scope.launch {
                             try {
                                 val rn = if (rp != null) byId[rp.optString("from")]?.optString("name").orEmpty() else ""
                                 val full = if (rp != null && rn.isNotBlank() && !t.startsWith("@")) "@$rn : $t" else t
@@ -972,7 +998,7 @@ private fun ChatPage(id: String, name: String, image: String, email: String, cho
                                 Api.post("/api/groups/send", body); text = ""; replyTo = null; load()
                             } catch (e: ApiError) { toast(ctx, e.message ?: "Not sent") }
                         }
-                    }) { Icon(Icons.AutoMirrored.Rounded.Send, "Send") }
+                    }) { Icon(if (isAgentCmd(text.trim())) Icons.Rounded.Shield else Icons.AutoMirrored.Rounded.Send, if (isAgentCmd(text.trim())) "Run command" else "Send") }
                 }
             } }
         },
