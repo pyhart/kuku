@@ -1618,7 +1618,8 @@ To restart it, close the other terminal window first, or stop it with:
   Windows: Get-NetTCPConnection -LocalPort ${PORT} -State Listen | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force }
   Mac/Linux: kill $(lsof -ti :${PORT})
 `);
-    process.exit(0);
+    if (process.env.LIWOO_LOCAL !== '1') process.exit(0);
+    return;
   }
   throw e;
 });

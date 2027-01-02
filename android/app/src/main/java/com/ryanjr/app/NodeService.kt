@@ -26,6 +26,7 @@ class NodeService : Service() {
         private const val CHANNEL = "liwoo-backend"
         @Volatile var started = false; private set
         @Volatile var running = false; private set
+        @Volatile private var nodeAttempted = false
         private var thread: Thread? = null
 
         init { System.loadLibrary("node"); System.loadLibrary("native-lib") }
@@ -59,8 +60,9 @@ class NodeService : Service() {
     }
 
     private fun launch() {
-        if (started) return
+        if (started || nodeAttempted) return
         started = true
+        nodeAttempted = true
         thread = Thread {
             try {
                 val projectDir = File(filesDir, "nodejs-project")

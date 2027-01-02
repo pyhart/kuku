@@ -113,10 +113,14 @@ async function updateProfile({ nickname, image }) {
 // "𝓡𝔶𝓪𝓷", "ＲＹＡＮ", "ⓡⓨⓐⓝ", "ʀʏᴀɴ" and "R̶y̶a̶n̶" all become "ryan", so a search for plain text finds them.
 const SMALLCAP = { 'ᴀ': 'a', 'ʙ': 'b', 'ᴄ': 'c', 'ᴅ': 'd', 'ᴇ': 'e', 'ꜰ': 'f', 'ɢ': 'g', 'ʜ': 'h', 'ɪ': 'i', 'ᴊ': 'j', 'ᴋ': 'k', 'ʟ': 'l', 'ᴍ': 'm', 'ɴ': 'n', 'ᴏ': 'o', 'ᴘ': 'p', 'ʀ': 'r', 'ꜱ': 's', 'ᴛ': 't', 'ᴜ': 'u', 'ᴠ': 'v', 'ᴡ': 'w', 'ʏ': 'y', 'ᴢ': 'z' };
 const LOOK = { 'а': 'a', 'е': 'e', 'о': 'o', 'р': 'p', 'с': 'c', 'х': 'x', 'у': 'y', 'і': 'i', 'ѕ': 's', 'ј': 'j', 'ø': 'o', 'ł': 'l', 'đ': 'd', 'ß': 'ss', 'æ': 'ae', 'œ': 'oe' };
+const NON_WORD = (() => {
+  try { return new RegExp('[^\\p{L}\\p{N}]+', 'gu'); }
+  catch { return /[^a-z0-9\u00c0-\u024f\u0400-\u04ff\u0e00-\u0e7f\u3040-\u30ff\u4e00-\u9fff]+/g; }
+})();
 function plain(s) {
   let t = String(s || '').normalize('NFKC').normalize('NFD').replace(/[̀-ͯ᪰-᫿᷀-᷿⃐-⃿︠-︯]/g, '');
   t = Array.from(t).map((c) => SMALLCAP[c] || LOOK[c] || c).join('');
-  return t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').replace(/\s+/g, ' ').trim();
+  return t.toLowerCase().replace(NON_WORD, ' ').replace(/\s+/g, ' ').trim();
 }
 
 async function searchAuthors(word, page = 0) {

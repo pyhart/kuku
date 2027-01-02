@@ -24,7 +24,7 @@ Java_com_ryanjr_app_NodeService_startNodeWithArguments(JNIEnv *env, jobject /* t
     }
 
     char *buffer = (char *) calloc(bytes > 0 ? bytes : 1, sizeof(char));
-    char **argv = (char **) calloc(count > 0 ? count : 1, sizeof(char *));
+    char **argv = (char **) calloc((size_t) count + 1, sizeof(char *));
     char *cursor = buffer;
     for (jsize i = 0; i < count; i++) {
         auto s = (jstring) env->GetObjectArrayElement(arguments, i);

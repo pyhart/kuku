@@ -25,6 +25,7 @@ function killPort(port) {
 }
 
 async function ensureInstaddr() {
+  if (process.env.LIWOO_LOCAL === '1') return 'embedded';
   if (useMailtm()) return 'not-needed';
   if (!/^https?:\/\/(127\.0\.0\.1|localhost)/.test(BASE)) return 'remote';
   try {
@@ -42,6 +43,7 @@ async function ensureInstaddr() {
   const entry = path.join(dir, 'server.js');
   try {
     const child = require('child_process').spawn(process.execPath, [entry], { cwd: dir, detached: true, stdio: 'ignore', windowsHide: true });
+    child.on('error', () => {});
     child.unref();
     return 'started';
   } catch { return 'failed'; }
